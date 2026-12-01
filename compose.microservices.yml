@@ -1,0 +1,58 @@
+# Extension demo, utilisee avec: docker compose -f docker-compose.yml -f compose.microservices.yml up -d --build
+services:
+  orders-service:
+    build: ./services/orders-service
+    restart: unless-stopped
+    environment:
+      DB_HOST: postgres
+      DB_PORT: "5432"
+      DB_NAME: market_db
+      DB_USER: orders_svc
+      DB_PASSWORD: ${ORDERS_DB_PASSWORD:?Definir ORDERS_DB_PASSWORD dans .env}
+    ports:
+      - "127.0.0.1:3101:3000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+  inventory-service:
+    build: ./services/inventory-service
+    restart: unless-stopped
+    environment:
+      DB_HOST: postgres
+      DB_PORT: "5432"
+      DB_NAME: market_db
+      DB_USER: inventory_svc
+      DB_PASSWORD: ${INVENTORY_DB_PASSWORD:?Definir INVENTORY_DB_PASSWORD dans .env}
+    ports:
+      - "127.0.0.1:3102:3000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+  payments-service:
+    build: ./services/payments-service
+    restart: unless-stopped
+    environment:
+      DB_HOST: postgres
+      DB_PORT: "5432"
+      DB_NAME: market_db
+      DB_USER: payments_svc
+      DB_PASSWORD: ${PAYMENTS_DB_PASSWORD:?Definir PAYMENTS_DB_PASSWORD dans .env}
+    ports:
+      - "127.0.0.1:3103:3000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+  auth-service:
+    build: ./services/auth-service
+    restart: unless-stopped
+    environment:
+      DB_HOST: postgres
+      DB_PORT: "5432"
+      DB_NAME: market_db
+      DB_USER: auth_svc
+      DB_PASSWORD: ${AUTH_DB_PASSWORD:?Definir AUTH_DB_PASSWORD dans .env}
+    ports:
+      - "127.0.0.1:3104:3000"
+    depends_on:
+      postgres:
+        condition: service_healthy

@@ -1,0 +1,29 @@
+.env
+*.log
+node_modules/
+.DS_Store
+.vscode/
+
+
+
+# Dépendances Node.js
+node_modules/
+dist/
+coverage/
+
+# Variables sensibles
+.env
+.env.*
+!.env.example
+
+# Sauvegardes des bases de données
+backups/
+*.backup
+*.archive
+
+# Logs
+*.log
+catalog-errors.txt
+
+# Fichiers temporaires
+.DS_Store

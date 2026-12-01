@@ -1,0 +1,15 @@
+-- Un utilisateur SQL et un schema distinct par service.
+-- Les variables :'<name>' sont substituees et correctement quotees par psql.
+CREATE ROLE orders_svc LOGIN PASSWORD :'orders_pass';
+CREATE ROLE inventory_svc LOGIN PASSWORD :'inventory_pass';
+CREATE ROLE payments_svc LOGIN PASSWORD :'payments_pass';
+CREATE ROLE auth_svc LOGIN PASSWORD :'auth_pass';
+
+REVOKE ALL ON DATABASE market_db FROM PUBLIC;
+GRANT CONNECT ON DATABASE market_db TO orders_svc, inventory_svc, payments_svc, auth_svc;
+REVOKE ALL ON SCHEMA public FROM PUBLIC;
+
+CREATE SCHEMA orders AUTHORIZATION orders_svc;
+CREATE SCHEMA inventory AUTHORIZATION inventory_svc;
+CREATE SCHEMA payments AUTHORIZATION payments_svc;
+CREATE SCHEMA auth AUTHORIZATION auth_svc;

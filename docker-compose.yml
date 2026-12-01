@@ -1,0 +1,91 @@
+
+name: market-phase1
+
+services:
+  postgres:
+    image: postgres:17
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_DB: market_db
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Definir POSTGRES_PASSWORD dans .env}
+      ORDERS_DB_PASSWORD: ${ORDERS_DB_PASSWORD:?Definir ORDERS_DB_PASSWORD}
+      INVENTORY_DB_PASSWORD: ${INVENTORY_DB_PASSWORD:?Definir INVENTORY_DB_PASSWORD}
+      PAYMENTS_DB_PASSWORD: ${PAYMENTS_DB_PASSWORD:?Definir PAYMENTS_DB_PASSWORD}
+      AUTH_DB_PASSWORD: ${AUTH_DB_PASSWORD:?Definir AUTH_DB_PASSWORD}
+    ports:
+      - '127.0.0.1:5433:5432'
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./database/postgres/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}"']
+      interval: 5s
+      timeout: 5s
+      retries: 15
+
+  pgadmin:
+    image: dpage/pgadmin4:9.19
+    restart: unless-stopped
+    environment:
+      PGADMIN_DEFAULT_EMAIL: ${PGADMIN_EMAIL:?Definir PGADMIN_EMAIL}
+      PGADMIN_DEFAULT_PASSWORD: ${PGADMIN_PASSWORD:?Definir PGADMIN_PASSWORD}
+      PGADMIN_DISABLE_POSTFIX: '1'
+    ports:
+      - '127.0.0.1:5050:80'
+    volumes:
+      - pgadmin_data:/var/lib/pgadmin
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  mongo:
+    image: mongo:8.0
+    restart: unless-stopped
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: ${MONGO_ROOT_USER:?Definir MONGO_ROOT_USER}
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_ROOT_PASSWORD:?Definir MONGO_ROOT_PASSWORD}
+      MONGO_INITDB_DATABASE: market_catalog
+      CATALOG_DB_PASSWORD: ${CATALOG_DB_PASSWORD:?Definir CATALOG_DB_PASSWORD}
+    volumes:
+      - mongo_data:/data/db
+      - ./database/mongodb/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ['CMD-SHELL', 'mongosh --quiet -u "$${MONGO_INITDB_ROOT_USERNAME}" -p "$${MONGO_INITDB_ROOT_PASSWORD}" --authenticationDatabase admin --eval "db.adminCommand({ping:1}).ok" >/dev/null']
+      interval: 10s
+      timeout: 8s
+      retries: 15
+
+  mongo-express:
+    # Interface locale pour le TP
+    image: mongo-express:1.0.2
+    restart: unless-stopped
+    environment:
+      ME_CONFIG_MONGODB_URL: mongodb://${MONGO_ROOT_USER:?}:${MONGO_ROOT_PASSWORD:?}@mongo:27017/?authSource=admin
+      ME_CONFIG_BASICAUTH_USERNAME: ${MONGO_UI_USER:?Definir MONGO_UI_USER}
+      ME_CONFIG_BASICAUTH_PASSWORD: ${MONGO_UI_PASSWORD:?Definir MONGO_UI_PASSWORD}
+    ports:
+      - '127.0.0.1:8081:8081'
+    depends_on:
+      mongo:
+        condition: service_healthy
+
+  # Nouveau microservice Catalogue
+  catalog-service:
+    build:
+      context: ./catalog-service
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    environment:
+      CATALOG_DB_PASSWORD: ${CATALOG_DB_PASSWORD:?Definir CATALOG_DB_PASSWORD}
+      NODE_ENV: production
+    ports:
+      - '127.0.0.1:3001:3000'
+    depends_on:
+      mongo:
+        condition: service_healthy
+
+volumes:
+  postgres_data:
+  mongo_data:
+  pgadmin_data:

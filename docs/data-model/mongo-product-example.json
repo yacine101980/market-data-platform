@@ -1,0 +1,13 @@
+{
+  "product_id": 101,
+  "name": "Casque Bluetooth",
+  "category": "Electronique",
+  "price_cents": 7990,
+  "description": "Casque sans fil",
+  "status": "active",
+  "tags": ["audio", "bluetooth"],
+  "attributes": {
+    "color": "Noir",
+    "autonomy": "30 h"
+  }
+}

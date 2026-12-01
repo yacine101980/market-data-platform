@@ -1,0 +1,41 @@
+digraph Market {
+  graph [fontname="DejaVu Sans", bgcolor="white", rankdir=TB, nodesep=0.5, ranksep=0.65, pad=0.25, splines=polyline, labelloc=t, label="MARKET — modèle de données (phase 1)", fontsize=23, fontcolor="#17263f"];
+  node [fontname="DejaVu Sans", shape=record, style="rounded,filled", fillcolor="#f5f8fc", color="#9eb2cc", fontcolor="#192a42", fontsize=12, margin="0.18,0.12"];
+  edge [color="#667b92", arrowsize=0.65, fontsize=10, fontname="DejaVu Sans"];
+  subgraph cluster_orders {
+    label="PostgreSQL · schéma orders"; style="rounded,filled"; color="#7fa6d7"; fillcolor="#edf4ff";
+    customers [label="{customers|id (PK)\lname\lemail (UNIQUE)\lcreated_at\l}"];
+    orders [label="{orders|id (PK)\lcustomer_id (FK)\lstatus\ltotal_cents\lcreated_at\l}"];
+    order_items [label="{order_items|id (PK)\lorder_id (FK)\lproduct_id (lien API)\lquantity\lunit_price_cents\l}"];
+    customers -> orders [label="1 : N"];
+    orders -> order_items [label="1 : N"];
+  }
+  subgraph cluster_inventory {
+    label="PostgreSQL · schéma inventory"; style="rounded,filled"; color="#8cbaa3"; fillcolor="#eefaf2";
+    warehouses [label="{warehouses|id (PK)\lname\lcapacity_units\l}"];
+    stock [label="{stock|product_id (PK)\lwarehouse_id (PK, FK)\lquantity\l}"];
+    stock_reservations [label="{stock_reservations|id (PK)\lreservation_key (UNIQUE)\lorder_id (lien API)\lproduct_id + warehouse_id (FK)\lquantity\lstatus\l}"];
+    warehouses -> stock [label="1 : N"];
+    stock -> stock_reservations [label="1 : N"];
+  }
+  subgraph cluster_payments {
+    label="PostgreSQL · schéma payments"; style="rounded,filled"; color="#d9b27e"; fillcolor="#fff6e9";
+    payments [label="{payments|id (PK)\lorder_id (lien API)\lidempotency_key (UNIQUE)\lamount_cents\lstatus\lcreated_at\l}"];
+  }
+  subgraph cluster_auth {
+    label="PostgreSQL · schéma auth (bonus)"; style="rounded,filled"; color="#c4a3d9"; fillcolor="#faf2ff";
+    users [label="{users|id (PK)\lemail\lpassword_hash\lis_active\l}"];
+    roles [label="{roles|id (PK)\lname\l}"];
+    user_roles [label="{user_roles|user_id (PK, FK)\lrole_id (PK, FK)\l}"];
+    users -> user_roles [label="1 : N"];
+    roles -> user_roles [label="1 : N"];
+  }
+  subgraph cluster_mongo {
+    label="MongoDB · base market_catalog"; style="rounded,filled"; color="#92b7b0"; fillcolor="#f0faf8";
+    catalog [label="{catalog|product_id (UNIQUE)\lname\lcategory\lprice_cents\lstatus\lattributes (variable)\l}"];
+  }
+  order_items -> catalog [style=dashed, color="#3b82c4", label="product_id · lien API", constraint=false];
+  stock -> catalog [style=dashed, color="#3b82c4", label="product_id · lien API", constraint=false];
+  orders -> payments [style=dashed, color="#3b82c4", label="order_id · lien API", constraint=false];
+  { rank=same; order_items; stock; payments; }
+}

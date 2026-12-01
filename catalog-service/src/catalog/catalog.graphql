@@ -1,0 +1,36 @@
+
+type Product {
+  product_id: Int!
+  name: String!
+  category: String!
+  price_cents: Int!
+  description: String
+  status: String!
+}
+
+type Query {
+  products: [Product!]!
+  product(product_id: Int!): Product
+}
+
+input CreateProductInput {
+  product_id: Int!
+  name: String!
+  category: String!
+  price_cents: Int!
+  description: String
+}
+
+input UpdateProductInput {
+  product_id: Int!
+  name: String
+  category: String
+  price_cents: Int
+  description: String
+}
+
+type Mutation {
+  createProduct(input: CreateProductInput!): Product!
+  updateProduct(input: UpdateProductInput!): Product!
+  archiveProduct(product_id: Int!): Product!
+}
