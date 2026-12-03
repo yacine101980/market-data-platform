@@ -1,0 +1,293 @@
+import { useEffect, useState } from 'react'
+import './App.css'
+
+type Warehouse = {
+  id: number
+  name: string
+  capacity_units: number
+  occupied_units: number
+  available_capacity_units: number
+  fill_rate_pct: number
+  status: string
+}
+
+type WarehouseResponse = {
+  service: string
+  count: number
+  data: Warehouse[]
+}
+
+type Stock = {
+  product_id: number
+  warehouse_id: number
+  quantity: number
+}
+
+type StockResponse = {
+  service: string
+  count: number
+  data: Stock[]
+}
+
+function App() {
+  const [stocks, setStocks] = useState<Stock[]>([])
+  const [warehouses, setWarehouses] = useState<Warehouse[]>([])
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState<string | null>(null)
+
+  async function loadWarehouses() {
+    try {
+      setLoading(true)
+      setError(null)
+
+      // Récupérer les stocks et les entrepôts depuis les API existantes.
+      const [warehouseResponse, stockResponse] = await Promise.all([
+        fetch('/api/warehouses'),
+        fetch('/api/stock'),
+      ])
+
+      if (!warehouseResponse.ok || !stockResponse.ok) {
+        throw new Error('Impossible de récupérer les données logistiques')
+      }
+
+      const warehouseResult: WarehouseResponse = await warehouseResponse.json()
+      const stockResult: StockResponse = await stockResponse.json()
+
+      if (!Array.isArray(warehouseResult.data) || !Array.isArray(stockResult.data)) {
+        throw new Error('Format de réponse API invalide')
+      }
+
+      setWarehouses(warehouseResult.data)
+      setStocks(stockResult.data)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Erreur inconnue')
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  useEffect(() => {
+  void loadWarehouses()
+
+  const interval = setInterval(() => {
+    void loadWarehouses()
+  }, 10000)
+
+  return () => clearInterval(interval)
+}, [])
+
+  const totalCapacity = warehouses.reduce(
+    (sum, warehouse) => sum + warehouse.capacity_units,
+    0,
+  )
+
+  const totalOccupied = warehouses.reduce(
+    (sum, warehouse) => sum + warehouse.occupied_units,
+    0,
+  )
+
+  const saturated = warehouses.filter(
+    (warehouse) => warehouse.fill_rate_pct > 90,
+  ).length
+
+  return (
+    <div className="app">
+      <aside className="sidebar">
+        <h2>Market</h2>
+        <p className="sidebar-subtitle">Plateforme Data</p>
+
+        <nav>
+          <div className="nav-item">Vue d'ensemble</div>
+          <div className="nav-item">Commandes</div>
+          <div className="nav-item">Catalogue</div>
+          <div className="nav-item active">Logistique</div>
+          <div className="nav-item">Observabilité</div>
+        </nav>
+
+        <p className="sidebar-footer">Market · Projet Data Engineering</p>
+      </aside>
+
+      <main className="content">
+        <header className="page-header">
+          <div>
+            <h1>Logistique</h1>
+            <p>Suivi des entrepôts et des capacités de stockage</p>
+          </div>
+          <button onClick={() => void loadWarehouses()} disabled={loading}>
+            Actualiser
+          </button>
+        </header>
+
+        {loading && <p>Chargement des données...</p>}
+
+        {error && (
+          <div className="error" role="alert">
+            Impossible de récupérer les données logistiques : {error}
+          </div>
+        )}
+
+        {!loading && !error && (
+          <>
+            <section className="kpis">
+              <div className="card">
+                <p>Nombre d'entrepôts</p>
+                <h2>{warehouses.length}</h2>
+              </div>
+
+              <div className="card">
+                <p>Capacité totale</p>
+                <h2>{totalCapacity.toLocaleString('fr-FR')}</h2>
+              </div>
+
+              <div className="card">
+                <p>Unités stockées</p>
+                <h2>{totalOccupied.toLocaleString('fr-FR')}</h2>
+              </div>
+
+              <div className="card">
+                <p>Entrepôts en alerte</p>
+                <h2>{saturated}</h2>
+              </div>
+            </section>
+
+            <section className="panel">
+              <h2>Remplissage des entrepôts</h2>
+
+              <div className="warehouse-grid">
+                {warehouses.map((warehouse) => (
+                  <article className="warehouse-card" key={warehouse.id}>
+                    <div className="warehouse-heading">
+                      <h3>{warehouse.name}</h3>
+                      <span
+                        className={
+                          warehouse.status === 'NORMAL'
+                            ? 'status normal'
+                            : 'status alert'
+                        }
+                      >
+                        {warehouse.status === 'NORMAL' ? 'Normal' : 'Saturation proche'}
+                      </span>
+                    </div>
+
+                    <div className="percentage">
+                      {warehouse.fill_rate_pct.toFixed(2)} %
+                    </div>
+
+                    <div className="progress">
+                      <div
+                        className={
+                          warehouse.fill_rate_pct > 90
+                            ? 'progress-fill alert-fill'
+                            : 'progress-fill'
+                        }
+                        style={{
+                          width: `${Math.min(Math.max(warehouse.fill_rate_pct, 0), 100)}%`,
+                        }}
+                      />
+                    </div>
+
+                    <p className="muted">
+                      {warehouse.occupied_units} unités sur{' '}
+                      {warehouse.capacity_units}
+                    </p>
+
+                    <p>
+                      Capacité restante :{' '}
+                      <strong>{warehouse.available_capacity_units}</strong>
+                    </p>
+                  </article>
+                ))}
+              </div>
+            </section>
+
+            <section className="panel">
+              <h2>Détail des entrepôts</h2>
+
+              <div className="table-scroll">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Entrepôt</th>
+                      <th>Capacité</th>
+                      <th>Occupé</th>
+                      <th>Disponible</th>
+                      <th>Remplissage</th>
+                      <th>Statut</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {warehouses.map((warehouse) => (
+                      <tr key={warehouse.id}>
+                        <td>{warehouse.name}</td>
+                        <td>{warehouse.capacity_units}</td>
+                        <td>{warehouse.occupied_units}</td>
+                        <td>{warehouse.available_capacity_units}</td>
+                        <td>{warehouse.fill_rate_pct.toFixed(2)} %</td>
+                        <td>{warehouse.status}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+
+            <section className="panel">
+              <h2>Stocks disponibles par produit</h2>
+
+              <div className="table-scroll">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Produit</th>
+                      <th>Entrepôt</th>
+                      <th>Quantité disponible</th>
+                      <th>Statut</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {stocks.map((stock) => {
+                      const warehouse = warehouses.find(
+                        (item) => item.id === stock.warehouse_id,
+                      )
+
+                      return (
+                        <tr key={`${stock.product_id}-${stock.warehouse_id}`}>
+                          <td>Produit {stock.product_id}</td>
+                          <td>
+                            {warehouse?.name ?? `Entrepôt ${stock.warehouse_id}`}
+                          </td>
+                          <td>{stock.quantity}</td>
+                          <td>
+                            <span
+                              className={
+                                stock.quantity <= 5
+                                  ? 'status alert'
+                                  : 'status normal'
+                              }
+                            >
+                              {stock.quantity === 0
+                                ? 'Rupture'
+                                : stock.quantity <= 5
+                                  ? 'Stock faible'
+                                  : 'Disponible'}
+                            </span>
+                          </td>
+                        </tr>
+                      )
+                    })}
+                  </tbody>
+                </table>
+              </div>
+
+              {stocks.length === 0 && (
+                <p className="muted">Aucun stock disponible.</p>
+              )}
+            </section>
+          </>
+        )}
+      </main>
+    </div>
+  )
+}
+
+export default App
