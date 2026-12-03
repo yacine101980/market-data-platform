@@ -67,8 +67,14 @@ function App() {
   }
 
   useEffect(() => {
+  void loadWarehouses()
+
+  const interval = setInterval(() => {
     void loadWarehouses()
-  }, [])
+  }, 10000)
+
+  return () => clearInterval(interval)
+}, [])
 
   const totalCapacity = warehouses.reduce(
     (sum, warehouse) => sum + warehouse.capacity_units,
