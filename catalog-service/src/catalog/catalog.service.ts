@@ -8,14 +8,16 @@ import {
 
 import { CatalogRepository } from './catalog.repository.js';
 
+// Création : l'identifiant est facultatif
 export interface CreateProductInput {
-  product_id: number;
+  product_id?: number | null;
   name: string;
   category: string;
   price_cents: number;
   description?: string | null;
 }
 
+// Modification : l'identifiant reste obligatoire
 export interface UpdateProductInput {
   product_id: number;
   name?: string | null;
@@ -38,13 +40,20 @@ export class CatalogService {
   // 2. Rechercher un produit par identifiant
   async product(product_id: number) {
     this.validateId(product_id);
+
     return this.repository.findById(product_id);
   }
 
-  // 3. Créer un produit
+  // 3. Créer un produit avec génération automatique de l'ID
   async createProduct(input: CreateProductInput) {
-    this.validateId(input.product_id);
 
+    // Si un ID est fourni par un ancien client,
+    // nous vérifions qu'il est valide.
+    if (input.product_id != null) {
+      this.validateId(input.product_id);
+    }
+
+    // Validation du nom et de la catégorie
     if (
       typeof input.name !== 'string' ||
       !input.name.trim() ||
@@ -56,8 +65,10 @@ export class CatalogService {
       );
     }
 
+    // Validation du prix
     this.validatePrice(input.price_cents);
 
+    // Validation de la description
     if (
       input.description != null &&
       typeof input.description !== 'string'
@@ -67,19 +78,28 @@ export class CatalogService {
       );
     }
 
-    const product = {
-      product_id: input.product_id,
-      name: input.name.trim(),
-      category: input.category.trim(),
-      price_cents: input.price_cents,
-      description: input.description ?? '',
-      status: 'active',
-      attributes: {},
-    };
-
     try {
+      // Génération automatique si aucun ID n'est fourni
+      const product_id =
+        input.product_id ??
+        await this.repository.nextProductId();
+
+      // Construction du produit
+      const product = {
+        product_id,
+        name: input.name.trim(),
+        category: input.category.trim(),
+        price_cents: input.price_cents,
+        description: input.description ?? '',
+        status: 'active',
+        attributes: {},
+      };
+
+      // Enregistrement dans MongoDB
       return await this.repository.create(product);
+
     } catch (error) {
+      // Erreur MongoDB : identifiant déjà utilisé
       if (
         typeof error === 'object' &&
         error !== null &&
@@ -95,22 +115,27 @@ export class CatalogService {
     }
   }
 
-  // 4. Modifier un produit
+  // 4. Modifier un produit existant
   async updateProduct(input: UpdateProductInput) {
     this.validateId(input.product_id);
 
     const updates: Record<string, string | number> = {};
 
+    // Modification du nom
     if (input.name !== undefined) {
       if (
         typeof input.name !== 'string' ||
         !input.name.trim()
       ) {
-        throw new BadRequestException('Nom invalide');
+        throw new BadRequestException(
+          'Nom invalide',
+        );
       }
+
       updates.name = input.name.trim();
     }
 
+    // Modification de la catégorie
     if (input.category !== undefined) {
       if (
         typeof input.category !== 'string' ||
@@ -120,27 +145,18 @@ export class CatalogService {
           'Catégorie invalide',
         );
       }
+
       updates.category = input.category.trim();
     }
 
-   
-if (input.price_cents !== undefined) {
-  const price = input.price_cents;
+    // Modification du prix
+    if (input.price_cents !== undefined) {
+      this.validatePrice(input.price_cents);
 
-  if (
-    price === null ||
-    !Number.isInteger(price) ||
-    price < 0
-  ) {
-    throw new BadRequestException(
-      'Le prix doit être un entier positif ou nul',
-    );
-  }
+      updates.price_cents = input.price_cents as number;
+    }
 
-  updates.price_cents = price;
-}
-
-
+    // Modification de la description
     if (input.description !== undefined) {
       if (
         input.description !== null &&
@@ -150,15 +166,18 @@ if (input.price_cents !== undefined) {
           'Description invalide',
         );
       }
+
       updates.description = input.description ?? '';
     }
 
+    // Vérifier qu'au moins un champ est modifié
     if (Object.keys(updates).length === 0) {
       throw new BadRequestException(
         'Aucune modification fournie',
       );
     }
 
+    // Enregistrement des modifications
     const product = await this.repository.update(
       input.product_id,
       updates,
@@ -173,7 +192,7 @@ if (input.price_cents !== undefined) {
     return product;
   }
 
-  // 5. Archiver un produit
+  // 5. Archiver un produit sans le supprimer
   async archiveProduct(product_id: number) {
     this.validateId(product_id);
 
@@ -190,11 +209,12 @@ if (input.price_cents !== undefined) {
     return product;
   }
 
-  // Validation des identifiants
+  // 6. Vérifier les identifiants
   private validateId(product_id: number) {
     if (
       !Number.isInteger(product_id) ||
-      product_id <= 0
+      product_id <= 0 ||
+      product_id > 2147483647
     ) {
       throw new BadRequestException(
         'Identifiant produit invalide',
@@ -202,15 +222,18 @@ if (input.price_cents !== undefined) {
     }
   }
 
-  // Validation des prix
-  private validatePrice(price: number | null) {
+  // 7. Vérifier les prix en centimes
+  private validatePrice(
+    price: number | null | undefined,
+  ) {
     if (
       typeof price !== 'number' ||
       !Number.isInteger(price) ||
-      price < 0
+      price < 0 ||
+      price > 2147483647
     ) {
       throw new BadRequestException(
-        'Prix invalide',
+        'Le prix doit être un entier positif ou nul',
       );
     }
   }

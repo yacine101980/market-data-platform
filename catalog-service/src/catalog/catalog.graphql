@@ -14,7 +14,7 @@ type Query {
 }
 
 input CreateProductInput {
-  product_id: Int!
+  product_id: Int
   name: String!
   category: String!
   price_cents: Int!
