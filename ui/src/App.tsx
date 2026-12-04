@@ -31,7 +31,23 @@ type StockResponse = {
   data: Stock[]
 }
 
+
+type CatalogProduct = {
+  product_id: number
+  name: string
+}
+
+type CatalogResponse = {
+  data?: {
+    products: CatalogProduct[]
+  }
+  errors?: Array<{ message: string }>
+}
+
+
+
 function App() {
+  const [productNames, setProductNames] = useState<Record<number, string>>({})
   const [activePage, setActivePage] = useState<'catalog' | 'logistics'>('logistics')
   const [stocks, setStocks] = useState<Stock[]>([])
   const [warehouses, setWarehouses] = useState<Warehouse[]>([])
@@ -70,6 +86,58 @@ function App() {
       setLoading(false)
     }
   }
+
+  // Récupérer les noms des produits actifs depuis GraphQL / MongoDB.
+  // En cas d'indisponibilité du Catalogue, les stocks restent visibles.
+  async function loadProductNames() {
+    try {
+      const response = await fetch('/catalog-api/graphql', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          query: `
+            query {
+              products {
+                product_id
+                name
+              }
+            }
+          `,
+        }),
+      })
+
+      if (!response.ok) {
+        throw new Error(`Erreur HTTP ${response.status} (Catalogue)`)
+      }
+
+      const result: CatalogResponse = await response.json()
+
+      if (result.errors?.length || !Array.isArray(result.data?.products)) {
+        throw new Error(
+          result.errors?.map((item) => item.message).join(' ; ') ??
+            'Réponse GraphQL invalide',
+        )
+      }
+
+      const names: Record<number, string> = {}
+      for (const product of result.data.products) {
+        names[product.product_id] = product.name
+      }
+
+      setProductNames(names)
+    } catch (err) {
+      console.warn('Catalogue indisponible :', err)
+    }
+  }
+
+  // Recharger les libellés à chaque retour sur la page Logistique.
+  useEffect(() => {
+    if (activePage === 'logistics') {
+      void loadProductNames()
+    }
+  }, [activePage])
 
   // Actualisation automatique des données logistiques
   useEffect(() => {
@@ -147,7 +215,10 @@ function App() {
               </div>
 
               <button
-                onClick={() => void loadWarehouses()}
+                onClick={() => {
+                  void loadWarehouses()
+                  void loadProductNames()
+                }}
                 disabled={loading}
               >
                 Actualiser
@@ -309,7 +380,10 @@ function App() {
                             <tr
                               key={`${stock.product_id}-${stock.warehouse_id}`}
                             >
-                              <td>Produit {stock.product_id}</td>
+                              <td>
+                                {productNames[stock.product_id] ??
+                                  `Produit ${stock.product_id}`}
+                              </td>
 
                               <td>
                                 {warehouse?.name ??
