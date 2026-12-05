@@ -2,6 +2,8 @@
 
 Utiliser l’environnement de démonstration `market-p0` avec des volumes dédiés. Docker doit exécuter des conteneurs Linux. Depuis Windows, démarrer Docker Desktop. Depuis macOS, démarrer Docker Desktop ou Colima. Sur Linux, démarrer Docker Engine. Les tests utilisent Docker Compose et Python 3.9 ou supérieur. La Vue d’ensemble utilise une version de Node compatible avec le verrouillage de l’interface, par exemple Node 24.
 
+La revue et la démo utilisent le laboratoire Mac ARM64 avec Colima. Le test sur le poste Windows est reporté en raison de l’espace disque disponible. Les commandes PowerShell sont conservées pour reprendre cet essai.
+
 ## Préparer la branche et le projet
 
 ```text
@@ -102,4 +104,14 @@ Résultat attendu — l’écran affiche une alerte pour le produit 101 à **23 
 
 Dans `ui/`, `npm run build` puis `npm run lint` vérifient l’interface. Le contrat proposé au producteur est dans [order-paid-v1.schema.json](contracts/order-paid-v1.schema.json). Le parcours de vente a été vérifié séparément sur dix messages de test. L’API et React ont donné **2 commandes payées, 30 € de chiffre d’affaires et 15 € de panier moyen**. L’intégration réelle sera validée dès que le membre B fournira le producteur et le scénario de paiement refusé avec restitution.
 
-Consigner le système, le commit, le rapport JSON du test Stock et le résultat de l’alerte dans le [journal de suivi](SUIVI_MARKET.md). L’essai Windows reste à réaliser. Le parcours Stock a été rejoué depuis Linux ARM64 dans la VM Colima du Mac.
+## Test 4 · Vérifier le Catalogue de la branche candidate
+
+Depuis une copie locale du candidat Catalogue, utiliser le projet Docker de test. L’essai crée un article fictif et l’archive en fin de parcours. Il vérifie la recherche indexée sur le nom et la description, l’absence de résultat, les attributs après modification et la disparition de l’article des résultats après archivage.
+
+```text
+docker compose --env-file .env -p market-p0 up -d --wait --build mongo catalog-service
+docker compose --env-file .env -p market-p0 exec -T catalog-service npm test
+docker compose --env-file .env -p market-p0 exec -T catalog-service npm run test:e2e
+```
+
+Consigner le système, le commit, le rapport JSON du test Stock et le résultat de l’alerte dans le [journal de suivi](SUIVI_MARKET.md). Le parcours Stock a aussi été rejoué depuis Linux ARM64 dans la VM Colima du Mac.

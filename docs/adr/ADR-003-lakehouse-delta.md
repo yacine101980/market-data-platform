@@ -24,6 +24,6 @@ Conserver le batch Parquet. Utiliser Delta pour le flux continu dans un préfixe
 - Les données brutes conservent les doublons et les événements rejetés. Silver déduplique dans la durée définie par le watermark, puis évalue le seuil de stock.
 - Dans le profil de test, deux processus Spark ont saturé la mémoire disponible. Le flux complet tient dans un seul processus Spark et a été testé depuis la réservation jusqu’à la levée de l’alerte à la restitution.
 - La version Silver 7 a été relue après la publication de la version 9. Elle conserve le stock à 23 unités, tandis que la version 9 contient la restitution à 25 unités.
-- Les validations de portabilité sur Windows et Linux et la politique de rétention des versions restent à finaliser avec l’équipe.
+- La démo est validée sur le laboratoire Mac ARM64 et son client Linux dans Colima. Les tests sur Windows et sur un hôte Linux indépendant restent à effectuer pour qualifier ces installations. La rétention des versions reste à décider avec l’équipe.
 
 [Streaming Delta](https://docs.delta.io/delta-streaming/) · [Stockage Delta](https://docs.delta.io/delta-storage/)
