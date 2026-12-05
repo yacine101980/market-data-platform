@@ -1,3 +1,4 @@
+from collections import Counter
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
@@ -16,13 +17,17 @@ def daily_sales(batches, day, timezone):
             else:
                 orders[order_id] = payment
 
-    daily_totals = [
-        cents
+    daily_payments = [
+        (paid_at.astimezone(timezone), cents)
         for order_id, (paid_at, cents) in orders.items()
         if order_id not in conflicting and paid_at.astimezone(timezone).date() == day
     ]
-    count = len(daily_totals)
-    total = sum(daily_totals)
+    count = len(daily_payments)
+    total = sum(cents for _, cents in daily_payments)
+    hourly_counts = Counter(
+        paid_at.replace(minute=0, second=0, microsecond=0).isoformat()
+        for paid_at, _ in daily_payments
+    )
     return {
         "status": "ready",
         "business_date": day.isoformat(),
@@ -31,6 +36,10 @@ def daily_sales(batches, day, timezone):
         "revenue_cents": total,
         "average_order_cents": (total + count // 2) // count if count else None,
         "conflicting_order_count": len(conflicting),
+        "orders_by_hour": [
+            {"hour_start": hour, "paid_order_count": hourly_counts[hour]}
+            for hour in sorted(hourly_counts, key=datetime.fromisoformat)
+        ],
     }
 
 

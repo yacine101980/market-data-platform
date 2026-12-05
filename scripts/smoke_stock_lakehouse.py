@@ -90,15 +90,16 @@ def compose_command(env_file, project):
 
 
 class Lab:
-    def __init__(self, command, product, warehouse, timeout):
+    def __init__(self, command, product, warehouse, timeout, root=ROOT):
         self.command = command
         self.product = product
         self.warehouse = warehouse
         self.timeout = timeout
+        self.root = root
 
     def compose(self, *args, input=None):
         result = subprocess.run(
-            [*self.command, *args], cwd=ROOT, input=input, encoding="utf-8",
+            [*self.command, *args], cwd=self.root, input=input, encoding="utf-8",
             capture_output=True, timeout=30, check=False,
         )
         if result.returncode:

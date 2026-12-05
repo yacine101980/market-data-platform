@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { readAvailability } from '../availability'
 
 type AttributeValue = string | number | boolean | null | AttributeValue[] | Record<string, unknown>
 type ProductAttributes = Record<string, AttributeValue>
@@ -225,6 +226,8 @@ function readAttributes(rows: AttributeDraft[]): ProductAttributes {
 
 export default function Catalog() {
   const [products, setProducts] = useState<Product[]>([])
+  const [availability, setAvailability] = useState<Map<number, number> | null>(null)
+  const [stockRefresh, setStockRefresh] = useState(0)
   const [search, setSearch] = useState('')
   const [indexedSearch, setIndexedSearch] = useState<{
     term: string
@@ -271,6 +274,16 @@ export default function Catalog() {
   useEffect(() => {
     void loadProducts()
   }, [])
+
+  useEffect(() => {
+    const controller = new AbortController()
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(6000)])
+    void readAvailability(signal).then(
+      (stock) => { if (!controller.signal.aborted) setAvailability(stock) },
+      () => { if (!controller.signal.aborted) setAvailability(null) },
+    )
+    return () => controller.abort()
+  }, [stockRefresh])
 
   const searchTerm = search.trim()
 
@@ -520,7 +533,10 @@ export default function Catalog() {
         <div className="catalog-actions">
           <button
             type="button"
-            onClick={() => void loadProducts()}
+            onClick={() => {
+              void loadProducts()
+              setStockRefresh((previous) => previous + 1)
+            }}
             disabled={loading || saving}
           >
             Actualiser
@@ -754,6 +770,7 @@ export default function Catalog() {
                   <th>Produit</th>
                   <th>Catégorie</th>
                   <th>Prix</th>
+                  <th>Stock disponible</th>
                   <th>Statut</th>
                   <th>Actions</th>
                 </tr>
@@ -781,6 +798,7 @@ export default function Catalog() {
                     </td>
                     <td>{product.category}</td>
                     <td>{formatPrice(product.price_cents)}</td>
+                    <td>{availability ? availability.get(product.product_id) ?? 'Non renseigné' : 'Indisponible'}</td>
 
                     <td>
                       <span className="status normal">

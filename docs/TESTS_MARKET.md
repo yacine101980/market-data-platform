@@ -128,4 +128,46 @@ Dans un projet de test avec un préfixe Delta dédié, renseigner `SALES_EVENTS_
 
 Joindre les réponses expurgées et les coordonnées Kafka au rapport. Utiliser uniquement des commandes fictives dans le laboratoire. Le scénario de messages synthétiques du test 3 couvre le calcul Ventes. Le scénario de refus ci-dessus nécessite la Saga réelle pour prouver la restitution automatique.
 
+## Test 6 · Démontrer le lot A avec Commandes et Paiement simulés
+
+Démarrer le laboratoire Stock, Kafka, SILO et Catalogue. Depuis la racine du candidat, lancer le scénario avec son fichier d’environnement de test.
+
+```text
+python3 scripts/demo_purchase.py --env-file .env --project market-p0
+```
+
+Le scénario prend le prix dans GraphQL, effectue les réservations sur l’API Stock et publie le paiement accepté sur un topic Kafka de test. Il vérifie le chiffre d’affaires, le rejeu dans un lot Spark distinct, le refus avec restitution, l’alerte et sa levée. Une dernière restitution rend les unités de la commande payée au laboratoire. Le script rend les preuves en JSON. Le préfixe et le topic sont neufs à chaque exécution. Le scénario s’appuie sur Raw et Silver Stock et la table Ventes. Le test Stock de base et l’historique Gold sont démontrés séparément.
+
+Sur un Mac disposant de peu de mémoire, ajouter `--pause-stock-stream` pour suspendre puis reprendre avec son checkpoint le processus Spark habituel. Dans un profil Colima dont les montages sont limités, utiliser `--compose-directory` et `--compose-override` pour faire pointer le service Spark de démo sur les sources candidates accessibles à la VM.
+
+Pour l’archivage, démarrer un projet Catalogue dédié avec ses données de démonstration. La base conserve la trace de l’archivage. Pour rejouer cette preuve, utiliser un nouveau nom de projet de test et un port local disponible.
+
+```text
+docker compose --env-file .env -p market-smoke-catalogue-a -f docker-compose.yml -f compose.catalog-demo.yml up -d --wait --build mongo catalog-service
+python3 scripts/demo_purchase.py --env-file .env --catalog-port 3003 --archive-fixture --pause-stock-stream --preview-port 13106
+```
+
+Le scénario vérifie après la commande simulée que le produit est `inactive`, reste accessible par identifiant et quitte la liste active. Pour une répétition navigateur, `--preview-port <port>` conserve l’API de synthèse en lecture seule sur le port local choisi. Lancer React avec `ANALYTICS_HOST_PORT` réglé sur ce port, `CATALOG_HOST_PORT` pour le Catalogue dédié et `INVENTORY_HOST_PORT` si le Stock utilise un port personnalisé. Le rapport indique le nom du conteneur de lecture à arrêter après la revue.
+
+## Test 7 · Contrôler les événements de clic et de réception
+
+Renseigner `activity_topic` et `activity_prefix` avec un topic et un préfixe de démonstration dédiés. `market_activity.py` effectue une ingestion bornée avec Spark Structured Streaming et garde ses checkpoints dans le même préfixe. Le scénario émet un clic, son doublon, une réception valide et une réception invalide. Les fichiers proviennent de Kafka. Exécuter depuis la racine du dépôt avec Compose et le bucket de test démarrés.
+
+```sh
+activity_topic="market-test.activity.$(date +%s)"
+activity_prefix="streams/market-activity-$(date +%s)"
+docker compose --env-file .env -p market-p0 -f compose.streaming.yml exec -T kafka \
+  /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:19092 --create \
+  --topic "$activity_topic" --partitions 1 --replication-factor 1
+python3 scripts/demo_activity_events.py | docker compose --env-file .env -p market-p0 -f compose.streaming.yml exec -T kafka \
+  /opt/kafka/bin/kafka-console-producer.sh --bootstrap-server kafka:19092 --topic "$activity_topic"
+docker compose --env-file .env -p market-p0 --profile streaming \
+  -f compose.streaming.yml -f compose.lakehouse.yml -f compose.spark.yml run --rm --no-deps \
+  -e "MARKET_ACTIVITY_TOPIC=$activity_topic" -e "LAKEHOUSE_STREAM_PREFIX=$activity_prefix" spark-stream \
+  --master 'local[2]' --packages 'org.apache.spark:spark-sql-kafka-0-10_2.13:4.1.3,org.apache.hadoop:hadoop-aws:3.4.2,io.delta:delta-spark_2.13:4.1.0' \
+  --conf spark.jars.ivy=/tmp/ivy /opt/spark/jobs/market_activity.py
+```
+
+Résultat attendu dans SILO sous le préfixe indiqué. Raw contient **4 messages**. Silver contient **1 clic et 1 réception valide**, avec les identifiants d’événement et les coordonnées Kafka pour les retrouver. La réception invalide et le rejeu restent en Raw.
+
 Consigner le système, le commit, le rapport JSON du test Stock et le résultat de l’alerte dans le [journal de suivi](SUIVI_MARKET.md). Le parcours Stock a aussi été rejoué depuis Linux ARM64 dans la VM Colima du Mac.

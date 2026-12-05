@@ -6,25 +6,27 @@ Point de départ du 5 décembre 2026. La PR nº 3 est fusionnée dans `main` au 
 
 | Périmètre | Poids projet | INIT | Audit précédent | CURRENT | Statut |
 |---|---:|---:|---:|---:|---|
-| A · Catalogue, Stock, Data et trois écrans | 45 % | 12 % | 54 % | **73 %** | Démo Stock reproductible. Finalisation Catalogue et dernières preuves Data. |
+| A · Catalogue, Stock, Data et trois écrans | 45 % | 12 % | 54 % | **86 %** | Recette de démonstration validée avec Commandes et Paiement simulés. |
 | B · Commandes, Paiement et plateforme | 35 % | 14 % | 14 % | **14 % visibles** | Prototypes de lecture sur les branches publiées. Producteur réel et parcours métier attendus. |
 | Commun · Infrastructure, tests et livraison | 20 % | 36 % | 36 % | **61 %** | Guide, scripts et preuves disponibles sur Mac. Démo commune à terminer. |
-| **Projet complet** | **100 %** | **17 %** | **37 %** | **50 %** | Stock démontrable. Démo d’achat complète tributaire des lots communs et B. |
+| **Projet complet** | **100 %** | **17 %** | **37 %** | **56 %** | Lot A montrable sur Mac. Parcours métier, plateforme B et livraison commune à terminer. |
 
 Barème conservé depuis l’audit de référence. `0` absent, `25` prototype, `50` implémentation centrale partiellement validée, `75` parcours principal démontré avec des critères restants, `100` critères de fin démontrés. INIT correspond au commit `f832780`. Les notes sont des estimations pondérées à partir des preuves. Les résultats d’un poste ou d’une branche privée restent hors de ce calcul tant qu’ils ne sont pas disponibles.
 
 | Partie A | Poids A | CURRENT | À terminer |
 |---|---:|---:|---|
-| Catalogue | 12 % | **75 %** | Recherche validée sur la branche locale. Prouver l’archivage d’un produit déjà commandé dans le parcours commun. |
-| Stock | 16 % | **75 %** | Confirmer les contrats consommés par Commandes et la restitution via la Saga. |
-| Kafka et Outbox | 14 % | **75 %** | Valider le producteur Commandes/Paiement et les autres flux prévus, dont Clics et Livraisons. |
-| Spark Streaming | 16 % | **75 %** | Valider le flux de vente réel et les scénarios communs. |
-| Lakehouse | 17 % | **75 %** | Dictionnaire et traçabilité Stock validés. Décider de la rétention et vérifier les règles de qualité sur les flux communs. |
-| Logistique | 8 % | **75 %** | Relier la preuve Lakehouse et les événements de livraison à la démonstration. |
-| Vue d’ensemble | 10 % | **75 %** | Relier les KPI de vente aux commandes payées réelles. |
-| Tests et documentation | 7 % | **50 %** | Poursuivre l’automatisation, les contrats et le dossier final. |
+| Catalogue | 12 % | **75 %** | Disponibilité visible et archivage d’un produit commandé vérifié en simulation. Provisionnement initial du stock via une API à compléter. |
+| Stock | 16 % | **75 %** | Réservation, restitution, rejeu et refus validés. Ajustement manuel du stock et Saga réelle à intégrer. |
+| Kafka et Outbox | 14 % | **100 % en recette A** | Producteurs de démonstration et traitements Kafka validés pour Stock, ventes et activité. Raccorder les producteurs métier. |
+| Spark Streaming | 16 % | **100 % en recette A** | Fenêtres, reprise, alertes et ventes vérifiées sur les scénarios de démo. Raccorder les événements de vente du producteur réel. |
+| Lakehouse | 17 % | **75 %** | Qualité, dictionnaire et traçabilité validés. Politique de rétention et accès aux données clients à approuver pour la livraison commune. |
+| Logistique | 8 % | **100 % en recette A** | Capacités PostgreSQL et alertes Lakehouse affichées. Réception fictive vérifiée en Silver. |
+| Vue d’ensemble | 10 % | **75 %** | Ventes, heures, taux de rupture et alertes Stock reliés aux API. Alertes d’abandon, d’échec et de pic à couvrir dans le parcours commun. |
+| Tests et documentation | 7 % | **100 % en recette A** | Scénarios reproductibles, preuves et contrat OpenAPI Stock. Revue d’équipe et publication du candidat à planifier. |
 
 ### DONE et CURRENT
+
+La [clôture de la démonstration du lot A](CLOTURE_A.md) est validée sur Mac avec Commandes et Paiement simulés. La répétition a compté **une commande à 159,80 € après rejeu** et a restitué les unités après un refus. Le retour à **25 unités** est confirmé. La commande simulée conserve la référence du produit archivé. Le scénario d’activité a conservé **quatre messages en Raw** et **deux événements valides en Silver**. Le navigateur a affiché les trois écrans du lot A alimentés par les API candidates. Les pourcentages utilisent le barème initial et gardent les exigences de livraison commune.
 
 La branche de test `feature/market-stock-streaming` au commit `5b37a16` est publiée et accompagnée de `docs/TESTS_MARKET.md`. Elle comprend Docker/SILO, le batch et le flux continu, l’alerte Stock dans React, l’historique Delta, le scénario d’arrêt/reprise et les KPI de vente vérifiés sur messages fictifs.
 

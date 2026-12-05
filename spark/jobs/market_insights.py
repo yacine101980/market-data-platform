@@ -72,13 +72,14 @@ def run_insights(spark, root, watermark, window, threshold, available_now):
     if available_now:
         silver_query.awaitTermination()
 
-    curated = spark.readStream.format("delta").option("withEventTimeOrder", "true").load(silver_path)
-    gold = stock_metrics(curated, watermark, window)
-    gold_query = append_delta(gold, gold_path, f"{root}/checkpoints/gold", available_now)
-    print(f"MARKET: streaming gold table {gold_path}", flush=True)
-    if available_now:
-        gold_query.awaitTermination()
-    else:
+    if window is not None:
+        curated = spark.readStream.format("delta").option("withEventTimeOrder", "true").load(silver_path)
+        gold = stock_metrics(curated, watermark, window)
+        gold_query = append_delta(gold, gold_path, f"{root}/checkpoints/gold", available_now)
+        print(f"MARKET: streaming gold table {gold_path}", flush=True)
+        if available_now:
+            gold_query.awaitTermination()
+    if not available_now:
         spark.streams.awaitAnyTermination()
 
 
@@ -91,7 +92,7 @@ def insight_settings():
     return {
         "threshold": threshold,
         "watermark": f"{watermark_seconds} seconds",
-        "window": f"{window_seconds} seconds",
+        "window": f"{window_seconds} seconds" if os.getenv("STOCK_WINDOW_METRICS_ENABLED", "true") != "false" else None,
     }
 
 

@@ -29,11 +29,21 @@ La relecture a retrouvé les deux messages en **Raw v7**, les états historiques
 ## Ventes, clics et livraisons
 
 - **Ventes** · `sales/paid_orders` en Delta, alimenté lorsque `SALES_EVENTS_TOPIC` est renseigné. Le schéma conservé contient `event_id` en texte, `order_id` et `total_cents` en entiers, `paid_at_utc` horodaté et `currency` en texte (`EUR`). Spark contrôle le contrat `order.paid` v1. L’API Ventes ramène les rejeux à une commande par `order_id` et calcule les KPI en heure métier. Ce parcours est vérifié sur messages fictifs. L’activation dépend du producteur réel du membre B.
-- **Clics** · Le flux producteur, le contrat et les tables restent à réaliser. Pour traiter de futurs événements de clic, définir les identifiants autorisés, les droits d’accès et la durée de conservation avant usage avec des personnes réelles.
-- **Livraisons** · La Logistique utilise PostgreSQL et React. Le contrat d’événement, sa publication et sa trajectoire Kafka → Lakehouse restent à valider. La trace Stock ci-dessus porte sur une réservation et sa restitution.
+- **Clics et livraisons** · Le traitement `market_activity.py` consomme le topic défini par `MARKET_ACTIVITY_TOPIC` et conserve les entrées en Delta dans `raw/activity_events`. Il publie les événements valides dans `silver/activity_events` avec le type, l’identifiant d’événement, le produit, la date UTC et les coordonnées Kafka. Le clic `catalog.product_viewed` porte un `visitor_ref` opaque au format UUID. La réception `delivery.received` porte un entrepôt et une quantité positive. Le doublon est écarté de Silver dans un watermark de deux minutes. Le scénario d’acceptation utilise des producteurs de démonstration. La page Logistique combine les capacités PostgreSQL et les alertes de stock du Lakehouse.
 
 ## Conservation et accès
 
 Le dépôt ne fixe pas de politique métier de durée pour Kafka, les sorties Parquet, les tables Delta, les checkpoints et l’Outbox. La lecture des versions historiques a été démontrée dans le laboratoire. Avant livraison commune, l’équipe doit fixer les durées des Raw et des agrégats, la fenêtre d’historique Delta, ainsi que l’alignement de la rétention Kafka sur le délai de reprise et de rejeu. Toute règle de suppression doit tenir compte des versions Delta et des checkpoints encore nécessaires.
 
 Le schéma Stock de démonstration contient des identifiants métier et une clé de réservation. La version Ventes contient un identifiant de commande et un montant. Un rapprochement avec des systèmes clients peut rendre ces données identifiantes. Pour les flux réels, l’équipe doit confirmer la liste des champs autorisés, la minimisation, l’accès par service et le traitement des demandes de suppression. Les lecteurs applicatifs peuvent recevoir des identifiants S3 dédiés en lecture seule. La politique de droits effective reste à vérifier avec l’équipe.
+
+Politique proposée pour la recette commune. Adapter les volumes et la durée à la fenêtre contractuelle de rejeu avant toute activation.
+
+| Donnée | Durée proposée | Condition de mise en œuvre |
+|---|---|---|
+| Topics de test et Raw | 7 jours après la recette | Les preuves utiles sont exportées. Pour le flux réel, Kafka doit couvrir le retard maximal et la reprise Spark. |
+| Historique des tables Delta | 14 jours en recette | Conserver les fichiers et le journal nécessaires à la lecture des versions et aux reprises de checkpoint. |
+| Agrégats Gold et rapports | 90 jours en recette | Vérifier les droits de lecture et les champs retenus. |
+| Outbox publiée | 30 jours en recette | Exclure les événements en attente. Vérifier la réconciliation et la capacité de rejeu avant toute suppression. |
+
+Silver Activité expose uniquement les champs du contrat. Aucun élément de contact n’est nécessaire au scénario. Avec des clients réels, l’identité doit être remplacée en amont par un identifiant opaque et les producteurs doivent refuser les champs de contact avant l’écriture Raw. L’activation de cette politique et la vérification des accès restent des décisions d’exploitation.

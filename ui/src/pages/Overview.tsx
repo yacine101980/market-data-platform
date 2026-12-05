@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { readAvailability } from '../availability'
 
 type Warehouse = {
   id: number
@@ -10,8 +11,9 @@ type Warehouse = {
 
 type OverviewData = {
   orders: number | null
-  products: number | null
+  products: number[] | null
   warehouses: Warehouse[] | null
+  availability: Map<number, number> | null
 }
 
 type StockAlert = {
@@ -26,10 +28,12 @@ type SalesSummary = { status: 'disabled' } | {
   paid_order_count: number
   revenue_cents: number
   average_order_cents: number | null
+  orders_by_hour?: { hour_start: string; paid_order_count: number }[]
 }
 
 const countFormat = new Intl.NumberFormat('fr-FR')
 const fillFormat = new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 2 })
+const percentageFormat = new Intl.NumberFormat('fr-FR', { style: 'percent', maximumFractionDigits: 1 })
 const euroFormat = new Intl.NumberFormat('fr-FR', { style: 'currency', currency: 'EUR' })
 
 async function readJson<T>(url: string, options: RequestInit): Promise<T> {
@@ -53,7 +57,7 @@ async function readOrders(signal: AbortSignal) {
 }
 
 async function readProducts(signal: AbortSignal) {
-  const result = await readJson<{ data?: { products: unknown[] }; errors?: unknown[] }>(
+  const result = await readJson<{ data?: { products: { product_id: number }[] }; errors?: unknown[] }>(
     '/catalog-api/graphql', {
       signal,
       method: 'POST',
@@ -64,7 +68,7 @@ async function readProducts(signal: AbortSignal) {
   if (result.errors?.length || !Array.isArray(result.data?.products)) {
     throw new Error('Liste de produits invalide')
   }
-  return result.data.products.length
+  return result.data.products.map(({ product_id }) => product_id)
 }
 
 async function readWarehouses(signal: AbortSignal) {
@@ -96,10 +100,14 @@ function Overview() {
       readOrders(controller.signal),
       readProducts(controller.signal),
       readWarehouses(controller.signal),
-    ]).then(([orders, products, warehouses]) => {
+      readAvailability(controller.signal),
+    ]).then(([orders, products, warehouses, availability]) => {
       window.clearTimeout(timeout)
       if (active) {
-        setData({ orders: valueOrNull(orders), products: valueOrNull(products), warehouses: valueOrNull(warehouses) })
+        setData({
+          orders: valueOrNull(orders), products: valueOrNull(products),
+          warehouses: valueOrNull(warehouses), availability: valueOrNull(availability),
+        })
       }
     })
 
@@ -141,9 +149,15 @@ function Overview() {
   const warehouses = data?.warehouses
   const alerts = warehouses?.filter((warehouse) => warehouse.status === 'SATURATION_PROCHE') ?? []
   const occupied = warehouses?.reduce((total, warehouse) => total + warehouse.occupied_units, 0) ?? null
+  const tracked = data?.products?.filter((product) => data.availability?.has(product)) ?? []
+  const stockoutRate = tracked.length
+    ? tracked.filter((product) => data?.availability?.get(product) === 0).length / tracked.length
+    : null
+  const hourlyOrders = sales?.status === 'ready' ? sales.orders_by_hour : undefined
+  const maxHourlyOrders = Math.max(1, ...(hourlyOrders ?? []).map(({ paid_order_count }) => paid_order_count))
   const indicators = [
     ['Commandes enregistrées', data?.orders ?? null],
-    ['Produits actifs', data?.products ?? null],
+    ['Produits actifs', data?.products?.length ?? null],
     ['Unités en stock', occupied],
     ['Entrepôts en alerte', warehouses ? alerts.length : null],
   ] as const
@@ -169,6 +183,10 @@ function Overview() {
                 {count === null ? <p className="muted">Indisponible</p> : <h2>{countFormat.format(count)}</h2>}
               </article>
             ))}
+            <article className="card">
+              <p>Rupture parmi les produits suivis</p>
+              {stockoutRate === null ? <p className="muted">Indisponible</p> : <h2>{percentageFormat.format(stockoutRate)}</h2>}
+            </article>
           </section>
 
           <section className="panel" aria-labelledby="overview-alerts-heading">
@@ -215,6 +233,25 @@ function Overview() {
           </p>
         )}
       </section>
+
+      {hourlyOrders && (
+        <section className="panel" aria-labelledby="overview-hourly-heading">
+          <h2 id="overview-hourly-heading">Commandes payées par heure</h2>
+          {hourlyOrders.length > 0 ? (
+            <ul className="hourly-sales">
+              {hourlyOrders.map(({ hour_start, paid_order_count }) => (
+                <li key={hour_start}>
+                  <time dateTime={hour_start} title={hour_start}>{hour_start.slice(11, 16)}</time>
+                  <span className="hourly-sales-track" aria-hidden="true">
+                    <span style={{ width: `${100 * paid_order_count / maxHourlyOrders}%` }} />
+                  </span>
+                  <span>{countFormat.format(paid_order_count)}</span>
+                </li>
+              ))}
+            </ul>
+          ) : <p>Aucune commande payée aujourd’hui.</p>}
+        </section>
+      )}
 
       <section className="panel" aria-labelledby="stock-alerts-heading" aria-live="polite">
         <h2 id="stock-alerts-heading">Alertes de stock critique</h2>
