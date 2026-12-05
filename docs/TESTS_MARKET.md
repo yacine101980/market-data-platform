@@ -170,4 +170,21 @@ docker compose --env-file .env -p market-p0 --profile streaming \
 
 Résultat attendu dans SILO sous le préfixe indiqué. Raw contient **4 messages**. Silver contient **1 clic et 1 réception valide**, avec les identifiants d’événement et les coordonnées Kafka pour les retrouver. La réception invalide et le rejeu restent en Raw.
 
+## Test 8 · Approvisionner et corriger le stock
+
+Démarrer la pile de recette dans un projet dédié, par exemple `market-smoke-ajustements`, avec un préfixe Delta et un topic Stock dédiés à ce projet. Le service PostgreSQL applique `database/postgres/init/031_stock_adjustments.sql` à l’initialisation d’un volume neuf. Sur un volume déjà initialisé, appliquer ce même script dans le service PostgreSQL après les migrations Outbox précédentes. Utiliser le même nom de projet et le même fichier d’environnement que pour la pile.
+
+```sh
+docker compose --env-file .env -p market-smoke-ajustements -f docker-compose.yml exec -T postgres \
+  psql -X -v ON_ERROR_STOP=1 -U postgres -d market_db < database/postgres/init/031_stock_adjustments.sql
+```
+
+Le script est rejouable et conserve les données. Sous PowerShell, transmettre le fichier via `Get-Content -Raw database/postgres/init/031_stock_adjustments.sql` suivi d’un tube vers la commande Docker. Redémarrer Spark avec les jobs mis à jour et le checkpoint de la recette avant d’envoyer les premières corrections. Rejouer le test lorsque Stock, Outbox, Spark et Analytics sont prêts.
+
+```text
+python3 scripts/smoke_stock_adjustments.py --env-file .env --project market-smoke-ajustements
+```
+
+Le test crée une position fictive à **25 unités**. Deux requêtes concurrentes avec la même clé ajoutent **une seule fois 3 unités**. Un retrait ramène à **25**, un retrait excessif répond `409` et le nettoyage ramène la position fictive à zéro. Le rapport JSON compare le signe, l’identifiant d’événement et les coordonnées Kafka entre Raw et Silver. Le [contrat OpenAPI Stock](contracts/stock-v1.openapi.yml) décrit `POST /v1/stock/adjust` et les réponses du service.
+
 Consigner le système, le commit, le rapport JSON du test Stock et le résultat de l’alerte dans le [journal de suivi](SUIVI_MARKET.md). Le parcours Stock a aussi été rejoué depuis Linux ARM64 dans la VM Colima du Mac.

@@ -108,6 +108,11 @@ async function release(body) {
   };
 }
 
+async function adjust(body) {
+  const adjustment = await repository.adjustStock(dto.validateAdjustment(body));
+  return { service: serviceName, adjustment };
+}
+
 // 7. Exporter les fonctions du service
 module.exports = {
   listStock,
@@ -116,5 +121,6 @@ module.exports = {
   getSummary,
   health,
   reserve,
-  release
+  release,
+  adjust
 };

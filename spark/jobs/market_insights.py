@@ -3,7 +3,13 @@ import os
 
 from pyspark.sql import functions as F
 
-from market_common import lakehouse_base, parse_stock, spark_session
+from market_common import (
+    lakehouse_base,
+    parse_stock,
+    spark_session,
+    stock_movement_quantity,
+    valid_stock_movement,
+)
 
 
 def stock_events(raw, watermark, threshold):
@@ -15,8 +21,7 @@ def stock_events(raw, watermark, threshold):
             & (F.length(F.trim("reservation_key")) > 0)
             & (F.col("product_id") > 0)
             & (F.col("warehouse_id") > 0)
-            & F.col("event_type").isin("stock.reserved", "stock.released")
-            & (F.col("quantity") > 0)
+            & valid_stock_movement()
             & (F.col("remaining_quantity") >= 0)
             & F.col("occurred_at_utc").isNotNull()
             & (F.col("occurred_at_utc") <= F.col("kafka_timestamp") + F.expr("INTERVAL 5 MINUTES"))
@@ -24,7 +29,8 @@ def stock_events(raw, watermark, threshold):
         .withWatermark("occurred_at_utc", watermark)
         .dropDuplicatesWithinWatermark(["event_id"])
         .withColumn("is_low_stock", F.col("remaining_quantity") <= threshold)
-        .drop("raw_json", "occurred_at")
+        .withColumn("quantity", stock_movement_quantity())
+        .drop("raw_json", "occurred_at", "adjustment_key", "quantity_delta")
     )
 
 

@@ -17,6 +17,8 @@ STOCK_SCHEMA = T.StructType([
     T.StructField("quantity", T.IntegerType()),
     T.StructField("remaining_quantity", T.IntegerType()),
     T.StructField("occurred_at", T.StringType()),
+    T.StructField("adjustment_key", T.StringType()),
+    T.StructField("quantity_delta", T.IntegerType()),
 ])
 
 
@@ -90,3 +92,18 @@ def parse_stock(raw):
     return raw.withColumn("event", F.from_json("raw_json", STOCK_SCHEMA)).select(
         "topic", "partition", "offset", "kafka_timestamp", "raw_json", "event.*",
     )
+
+
+def valid_stock_movement():
+    reservation = F.col("event_type").isin("stock.reserved", "stock.released")
+    adjustment = (
+        (F.col("event_type") == "stock.adjusted")
+        & (F.col("adjustment_key") == F.col("reservation_key"))
+        & (F.abs(F.col("quantity_delta").cast("long")) == F.col("quantity"))
+        & (F.col("remaining_quantity") >= 0)
+    )
+    return (F.col("quantity") > 0) & (reservation | adjustment)
+
+
+def stock_movement_quantity():
+    return F.when(F.col("event_type") == "stock.adjusted", F.col("quantity_delta")).otherwise(F.col("quantity"))

@@ -20,11 +20,11 @@ function positiveInteger(value, field, optional = false) {
   return value;
 }
 
-function reservationKey(value) {
+function operationKey(value, field) {
   if (typeof value !== 'string' ||
       value.trim().length === 0 ||
       value.trim().length > 128) {
-    badRequest('reservation_key invalide');
+    badRequest(`${field} invalide`);
   }
 
   return value.trim();
@@ -32,7 +32,7 @@ function reservationKey(value) {
 
 function validateReserve(body) {
   return {
-    reservation_key: reservationKey(body.reservation_key),
+    reservation_key: operationKey(body.reservation_key, 'reservation_key'),
     order_id: positiveInteger(body.order_id, 'order_id', true),
     product_id: positiveInteger(body.product_id, 'product_id'),
     warehouse_id: positiveInteger(body.warehouse_id, 'warehouse_id'),
@@ -41,7 +41,21 @@ function validateReserve(body) {
 }
 
 function validateRelease(body) {
-  return reservationKey(body.reservation_key);
+  return operationKey(body.reservation_key, 'reservation_key');
 }
 
-module.exports = { validateReserve, validateRelease };
+function validateAdjustment(body) {
+  const delta = body.quantity_delta;
+  if (!Number.isInteger(delta) || delta === 0 || Math.abs(delta) > 2147483647) {
+    badRequest('quantity_delta doit etre un entier non nul compris entre -2147483647 et 2147483647');
+  }
+
+  return {
+    adjustment_key: operationKey(body.adjustment_key, 'adjustment_key'),
+    product_id: positiveInteger(body.product_id, 'product_id'),
+    warehouse_id: positiveInteger(body.warehouse_id, 'warehouse_id'),
+    quantity_delta: delta
+  };
+}
+
+module.exports = { validateReserve, validateRelease, validateAdjustment };

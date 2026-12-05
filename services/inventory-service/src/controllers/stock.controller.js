@@ -68,7 +68,8 @@ const getRoutes = {
 // Routes POST : opérations métier
 const postRoutes = {
   '/v1/stock/reserve': stockService.reserve,
-  '/v1/stock/release': stockService.release
+  '/v1/stock/release': stockService.release,
+  '/v1/stock/adjust': stockService.adjust
 };
 
 async function handleRequest(req, res) {

@@ -3,7 +3,15 @@ from datetime import datetime, timezone
 from uuid import uuid4
 
 from pyspark.sql import functions as F
-from market_common import kafka_stock, lakehouse_base, parse_stock, raw_stock, spark_session
+from market_common import (
+    kafka_stock,
+    lakehouse_base,
+    parse_stock,
+    raw_stock,
+    spark_session,
+    stock_movement_quantity,
+    valid_stock_movement,
+)
 
 RUN_PREFIX = os.getenv("LAKEHOUSE_PREFIX") or (
     f"runs/{datetime.now(timezone.utc):%Y%m%dT%H%M%SZ}-{uuid4().hex[:8]}"
@@ -53,11 +61,12 @@ try:
                 & F.col("reservation_key").isNotNull()
                 & F.col("product_id").isNotNull()
                 & F.col("warehouse_id").isNotNull()
-                & F.col("event_type").isin("stock.reserved", "stock.released")
-                & (F.col("quantity") > 0)
+                & valid_stock_movement()
             )
             .dropDuplicates(["event_id"])
             .withColumn("occurred_at_utc", F.to_timestamp("occurred_at"))
+            .withColumn("quantity", stock_movement_quantity())
+            .drop("adjustment_key", "quantity_delta")
         )
 
         silver.write.parquet(ZONE_PATHS["silver"])

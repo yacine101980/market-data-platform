@@ -8,19 +8,23 @@ const { randomUUID } = require('node:crypto');
 async function saveOutboxEvent(
   client,
   eventType,
-  reservation,
+  movement,
   remainingQuantity
 ) {
   const event = {
-    event_id: randomUUID(),
+    event_id: movement.event_id ?? randomUUID(),
     event_type: eventType,
-    reservation_key: reservation.reservation_key,
-    product_id: reservation.product_id,
-    warehouse_id: reservation.warehouse_id,
-    quantity: reservation.quantity,
+    reservation_key: movement.reservation_key ?? movement.adjustment_key,
+    product_id: movement.product_id,
+    warehouse_id: movement.warehouse_id,
+    quantity: movement.quantity ?? Math.abs(movement.quantity_delta),
     remaining_quantity: Number(remainingQuantity),
     occurred_at: new Date().toISOString()
   };
+  if (eventType === 'stock.adjusted') {
+    event.adjustment_key = movement.adjustment_key;
+    event.quantity_delta = movement.quantity_delta;
+  }
 
   await client.query(`
     INSERT INTO inventory.outbox_events (
@@ -307,6 +311,90 @@ async function releaseStock(reservationKey) {
   }
 }
 
+async function adjustStock(input) {
+  const { adjustment_key, product_id, warehouse_id, quantity_delta } = input;
+  const client = await pool.connect();
+
+  try {
+    await client.query('BEGIN');
+
+    const inserted = await client.query(`
+      INSERT INTO inventory.stock_adjustments
+        (adjustment_key, event_id, product_id, warehouse_id, quantity_delta)
+      VALUES ($1, $2, $3, $4, $5)
+      ON CONFLICT (adjustment_key) DO NOTHING
+      RETURNING *
+    `, [adjustment_key, randomUUID(), product_id, warehouse_id, quantity_delta]);
+
+    if (inserted.rowCount === 0) {
+      const { rows: [existing] } = await client.query(`
+        SELECT * FROM inventory.stock_adjustments WHERE adjustment_key = $1
+      `, [adjustment_key]);
+      const sameRequest = existing.product_id === product_id
+        && existing.warehouse_id === warehouse_id
+        && existing.quantity_delta === quantity_delta;
+      if (!sameRequest) {
+        const error = new Error('Cle de correction deja utilisee pour un autre mouvement');
+        error.statusCode = 409;
+        throw error;
+      }
+
+      await client.query('COMMIT');
+      return { ...existing, already_processed: true };
+    }
+
+    if (quantity_delta > 0) {
+      await client.query(`
+        INSERT INTO inventory.stock (product_id, warehouse_id, quantity)
+        VALUES ($1, $2, 0)
+        ON CONFLICT (product_id, warehouse_id) DO NOTHING
+      `, [product_id, warehouse_id]);
+    }
+
+    // Verrouiller le stock avant de lire les réservations encore actives.
+    await client.query(`
+      SELECT 1 FROM inventory.stock
+      WHERE product_id = $1 AND warehouse_id = $2
+      FOR NO KEY UPDATE
+    `, [product_id, warehouse_id]);
+
+    const updated = await client.query(`
+      UPDATE inventory.stock
+      SET quantity = (quantity::bigint + $1::bigint)::integer
+      WHERE product_id = $2 AND warehouse_id = $3
+        AND quantity::bigint + $1::bigint BETWEEN 0 AND 2147483647
+        AND ($1::bigint < 0 OR quantity::bigint + $1::bigint + COALESCE((
+          SELECT SUM(quantity) FROM inventory.stock_reservations
+          WHERE product_id = $2 AND warehouse_id = $3 AND status = 'RESERVED'
+        ), 0) <= 2147483647)
+      RETURNING quantity
+    `, [quantity_delta, product_id, warehouse_id]);
+
+    if (updated.rowCount === 0) {
+      const error = new Error('Correction incompatible avec le stock disponible');
+      error.statusCode = 409;
+      throw error;
+    }
+
+    const remaining = updated.rows[0].quantity;
+    await client.query(`
+      UPDATE inventory.stock_adjustments
+      SET remaining_quantity = $2
+      WHERE adjustment_key = $1
+    `, [adjustment_key, remaining]);
+
+    const adjustment = { ...inserted.rows[0], remaining_quantity: remaining };
+    await saveOutboxEvent(client, 'stock.adjusted', adjustment, remaining);
+    await client.query('COMMIT');
+    return { ...adjustment, already_processed: false };
+  } catch (error) {
+    await client.query('ROLLBACK');
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
 module.exports = {
   getStock,
   getAvailability,
@@ -314,5 +402,6 @@ module.exports = {
   getSummary,
   checkDatabase,
   reserveStock,
-  releaseStock
+  releaseStock,
+  adjustStock
 };
