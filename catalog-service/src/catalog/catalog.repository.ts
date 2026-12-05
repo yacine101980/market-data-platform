@@ -37,6 +37,15 @@ export class CatalogRepository {
       .toArray();
   }
 
+  async searchActive(search: string) {
+    return this.getCollection()
+      .find(
+        { status: 'active', $text: { $search: search } },
+        { projection: { _id: 0 } },
+      )
+      .toArray();
+  }
+
   // 2. Rechercher un produit par identifiant
   async findById(product_id: number) {
     return this.getCollection().findOne(
@@ -146,7 +155,7 @@ export class CatalogRepository {
   // 4. Modifier un produit actif
   async update(
     product_id: number,
-    updates: Record<string, string | number>,
+    updates: Record<string, string | number | Record<string, unknown>>,
   ) {
     return this.getCollection().findOneAndUpdate(
       { product_id, status: 'active' },
@@ -162,7 +171,7 @@ export class CatalogRepository {
   async archive(product_id: number) {
     return this.getCollection().findOneAndUpdate(
       { product_id, status: 'active' },
-      { $set: { status: 'archived' } },
+      { $set: { status: 'inactive' } },
       {
         returnDocument: 'after',
         projection: { _id: 0 },

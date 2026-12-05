@@ -11,7 +11,7 @@ export default defineConfig({
         rewrite: (path) => path.replace(/^\/api/, ''),
       },
       '/catalog-api': {
-        target: 'http://localhost:3001',
+        target: `http://127.0.0.1:${process.env.CATALOG_HOST_PORT ?? '3001'}`,
         changeOrigin: true,
         rewrite: (path) => path.replace(/^\/catalog-api/, ''),
       },
