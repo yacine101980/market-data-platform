@@ -1,0 +1,55 @@
+name: Vérification Market Data Platform
+
+"on":
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verification:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+
+      - name: Compiler et vérifier React
+        working-directory: ui
+        run: |
+          npm ci
+          npm run build
+          npm run lint
+
+      - name: Tester les outils Lakehouse
+        run: python3 -m unittest discover -s scripts -p 'test_*.py'
+
+      - name: Valider les configurations Compose
+        env:
+          MINIO_ROOT_PASSWORD: market-ci-example-only
+        run: |
+          docker compose --env-file .env.example --profile '*' \
+            -f docker-compose.yml -f compose.microservices.yml -f compose.streaming.yml \
+            -f compose.outbox.yml -f compose.lakehouse.yml -f compose.spark.yml \
+            -f compose.analytics.yml config --quiet
+          docker compose --env-file .env.example -f docker-compose.yml \
+            -f compose.catalog-demo.yml config --quiet
+
+      - name: Construire et tester le Catalogue
+        run: |
+          docker build --tag market-ci-catalog ./catalog-service
+          docker run --rm market-ci-catalog npm test
+
+      - name: Construire et tester Analytics
+        run: |
+          docker build --tag market-ci-analytics ./services/analytics-service
+          docker run --rm -i market-ci-analytics python - -v < services/analytics-service/test_sales.py

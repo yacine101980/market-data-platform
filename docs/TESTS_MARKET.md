@@ -212,3 +212,11 @@ docker compose --env-file .env -p market-smoke-quarantaine -f compose.streaming.
 Attendu · Un motif `invalid_payload` apparaît dans `quarantine/stock_events`. Relever la partition et l’offset, retrouver le message en Raw et vérifier son absence de Silver. Relancer `spark-quarantine` avec le même préfixe pour vérifier que sa ligne est toujours présente une seule fois. La même quarantaine est disponible en Parquet sous le préfixe d’exécution du batch Stock. Voir le [dictionnaire Lakehouse](data-model/LAKEHOUSE.md#quarantaine-des-événements-stock).
 
 Consigner le système, le commit, le rapport JSON du test Stock et le résultat de l’alerte dans le [journal de suivi](SUIVI_MARKET.md). Le parcours Stock a aussi été rejoué depuis Linux ARM64 dans la VM Colima du Mac.
+
+## Test 10 · Vérifier les droits Analytics et l’inventaire Lakehouse
+
+Sur un bucket de recette avec une table Silver Stock alimentée, appliquer le [compte de lecture Analytics](data-model/LAKEHOUSE.md#compte-de-lecture-analytics) et lancer Analytics avec ses identifiants. `GET /v1/dashboard/summary` doit répondre HTTP `200` avec `delta_version`. Avec le même compte, la lecture d’un objet existant en Raw, le listage à la racine du bucket et une écriture dans Silver doivent être refusés. Vérifier les droits dans la recette fictive avant toute activation dans un environnement partagé.
+
+Exécuter l’[inventaire avant rétention](data-model/LAKEHOUSE.md#inventaire-avant-une-décision-de-rétention) au moyen du compte habilité au listage. Vérifier les comptes par zone et les lots batch à revoir. Les objets des tables Delta et leurs checkpoints figurent dans les comptes. Les métadonnées des objets doivent rester identiques avant et après le test.
+
+Le workflow **Vérification Market Data Platform** exécute la compilation et le lint React, les tests unitaires Lakehouse, Catalogue et Ventes ainsi que la validation Compose sur GitHub Actions. Le test de droits SILO et le parcours Kafka → Spark → SILO se rejouent dans le laboratoire Docker.

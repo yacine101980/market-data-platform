@@ -59,7 +59,7 @@ La table Delta `quarantine/activity_events` contient le premier motif de rejet e
 
 Le dépôt ne fixe pas de politique métier de durée pour Kafka, les sorties Parquet, les tables Delta, les checkpoints et l’Outbox. La lecture des versions historiques a été démontrée dans le laboratoire. Avant livraison commune, l’équipe doit fixer les durées des Raw et des agrégats, la fenêtre d’historique Delta, ainsi que l’alignement de la rétention Kafka sur le délai de reprise et de rejeu. Toute règle de suppression doit tenir compte des versions Delta et des checkpoints encore nécessaires.
 
-Le schéma Stock de démonstration contient des identifiants métier et une clé de réservation. La version Ventes contient un identifiant de commande et un montant. Un rapprochement avec des systèmes clients peut rendre ces données identifiantes. Pour les flux réels, l’équipe doit confirmer la liste des champs autorisés, la minimisation, l’accès par service et le traitement des demandes de suppression. Les lecteurs applicatifs peuvent recevoir des identifiants S3 dédiés en lecture seule. La politique de droits effective reste à vérifier avec l’équipe.
+Le schéma Stock de démonstration contient des identifiants métier et une clé de réservation. La version Ventes contient un identifiant de commande et un montant. Un rapprochement avec des systèmes clients peut rendre ces données identifiantes. Pour les flux réels, l’équipe doit confirmer la liste des champs autorisés, la minimisation, l’accès par service et le traitement des demandes de suppression.
 
 Politique proposée pour la recette commune. Adapter les volumes et la durée à la fenêtre contractuelle de rejeu avant toute activation.
 
@@ -71,3 +71,25 @@ Politique proposée pour la recette commune. Adapter les volumes et la durée à
 | Outbox publiée | 30 jours en recette | Exclure les événements en attente. Vérifier la réconciliation et la capacité de rejeu avant toute suppression. |
 
 Silver Activité expose uniquement les champs du contrat. La quarantaine préserve les coordonnées Kafka et le motif. Avec des clients réels, l’identité doit être remplacée en amont par un identifiant opaque et les producteurs doivent refuser les champs de contact avant l’écriture Raw. Pour la livraison commune, réserver la lecture de Raw au rôle chargé du diagnostic et séparer l’accès aux agrégats de celui aux messages d’origine. L’activation de cette politique et la vérification des accès restent des décisions d’exploitation.
+
+### Compte de lecture Analytics
+
+Depuis la racine du dépôt, générer la politique avec le nom du bucket et la valeur de `LAKEHOUSE_STREAM_PREFIX` de la recette. Les exemples utilisent `python`, `mcli` et les redirections de Bash, Zsh ou PowerShell 7.4+. Selon l’installation, la commande Python peut s’appeler `python3`.
+
+```sh
+python scripts/lakehouse_governance.py analytics-policy --bucket market-lakehouse --stream-prefix streams/recette > analytics-stock-policy.json
+```
+
+La lecture et le listage sont limités à `silver/stock_events`, journal Delta compris. Ajouter `--include-sales` pour autoriser aussi `sales/paid_orders`. Une personne administrant SILO peut créer la politique avec `mcli admin policy create` et l’attacher au compte de service dédié avec `mcli admin policy attach`. Renseigner les identifiants de ce compte dans `ANALYTICS_S3_ACCESS_KEY` et `ANALYTICS_S3_SECRET_KEY` via le `.env` local ignoré par Git ou via le gestionnaire de secrets de l’environnement.
+
+Avec les données fictives du laboratoire, `GET /v1/dashboard/summary` a lu Silver Delta avec le compte dédié. Les essais de lecture de Raw, de listage à la racine du bucket et d’écriture dans Silver ont été refusés. La lecture Ventes avec ce compte est à vérifier dans une recette contenant la table `paid_orders`.
+
+### Inventaire avant une décision de rétention
+
+Utiliser un alias `market` déjà configuré avec un compte habilité à inventorier le bucket. Ici `&&` lance le rapport uniquement si le listage complet réussit. Les exemples conservent les fichiers de travail dans le dossier parent du dépôt.
+
+```sh
+mcli ls --recursive --json market/market-lakehouse > ../market-inventory.jsonl && python scripts/lakehouse_governance.py retention-report --stream-prefix streams/recette --batch-review-days 90 --inventory ../market-inventory.jsonl > ../market-retention-report.json
+```
+
+Le rapport compte les objets du flux par zone et regroupe les sorties batch produites sous les préfixes `runs/<horodatage>-<id>/`. Un lot passe en revue lorsque son objet le plus récent est antérieur à la date de référence moins le seuil choisi. Le seuil de 90 jours sert au tri pour la revue. Les tables Delta, les checkpoints et les autres objets restent dans l’inventaire. Le rapport lit uniquement les métadonnées du listage et ne supprime aucun objet.
