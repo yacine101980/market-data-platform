@@ -1,3 +1,4 @@
+
 'use strict';
 
 const repository = require('../repositories/stock.repository');
@@ -5,11 +6,18 @@ const dto = require('../dto/reservation.dto');
 
 const serviceName = 'inventory-service';
 
+// 1. Récupérer les stocks disponibles
 async function listStock() {
   const data = await repository.getStock();
-  return { service: serviceName, count: data.length, data };
+
+  return {
+    service: serviceName,
+    count: data.length,
+    data
+  };
 }
 
+// 2. Récupérer les entrepôts et calculer leur taux de remplissage
 async function listWarehouses() {
   const warehouses = await repository.getWarehouses();
 
@@ -37,18 +45,27 @@ async function listWarehouses() {
   });
 
   return {
-    service: 'inventory-service',
+    service: serviceName,
     count: data.length,
     data
   };
 }
+
+// 3. Récupérer le résumé du stock
 async function getSummary() {
   const data = await repository.getSummary();
-  return { service: serviceName, count: data.length, data };
+
+  return {
+    service: serviceName,
+    count: data.length,
+    data
+  };
 }
 
+// 4. Vérifier la connexion PostgreSQL
 async function health() {
   await repository.checkDatabase();
+
   return {
     service: serviceName,
     status: 'ok',
@@ -56,18 +73,37 @@ async function health() {
   };
 }
 
+// 5. Réserver du stock
 async function reserve(body) {
+  // Valider les données reçues depuis l'API
   const input = dto.validateReserve(body);
+
+  // Le repository gère la transaction PostgreSQL.
+  // Il enregistrera aussi l'événement Outbox.
   const reservation = await repository.reserveStock(input);
-  return { service: serviceName, reservation };
+
+  return {
+    service: serviceName,
+    reservation
+  };
 }
 
+// 6. Libérer du stock
 async function release(body) {
+  // Valider la clé de réservation
   const key = dto.validateRelease(body);
+
+  // Le repository gère la transaction PostgreSQL.
+  // Il enregistrera aussi l'événement Outbox.
   const reservation = await repository.releaseStock(key);
-  return { service: serviceName, reservation };
+
+  return {
+    service: serviceName,
+    reservation
+  };
 }
 
+// 7. Exporter les fonctions du service
 module.exports = {
   listStock,
   listWarehouses,
