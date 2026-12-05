@@ -2,6 +2,7 @@
 import { useEffect, useState } from 'react'
 import './App.css'
 import Catalog from './pages/Catalog'
+import Overview from './pages/Overview'
 
 type Warehouse = {
   id: number
@@ -48,7 +49,7 @@ type CatalogResponse = {
 
 function App() {
   const [productNames, setProductNames] = useState<Record<number, string>>({})
-  const [activePage, setActivePage] = useState<'catalog' | 'logistics'>('logistics')
+  const [activePage, setActivePage] = useState<'overview' | 'catalog' | 'logistics'>('logistics')
   const [stocks, setStocks] = useState<Stock[]>([])
   const [warehouses, setWarehouses] = useState<Warehouse[]>([])
   const [loading, setLoading] = useState(true)
@@ -141,6 +142,8 @@ function App() {
 
   // Actualisation automatique des données logistiques
   useEffect(() => {
+    if (activePage !== 'logistics') return
+
     void loadWarehouses()
 
     const interval = setInterval(() => {
@@ -148,7 +151,7 @@ function App() {
     }, 10000)
 
     return () => clearInterval(interval)
-  }, [])
+  }, [activePage])
 
   const totalCapacity = warehouses.reduce(
     (sum, warehouse) => sum + warehouse.capacity_units,
@@ -172,7 +175,14 @@ function App() {
         <p className="sidebar-subtitle">Plateforme Data</p>
 
         <nav>
-          <div className="nav-item">Vue d'ensemble</div>
+          <button
+            type="button"
+            className={`nav-item ${activePage === 'overview' ? 'active' : ''}`}
+            aria-current={activePage === 'overview' ? 'page' : undefined}
+            onClick={() => setActivePage('overview')}
+          >
+            Vue d'ensemble
+          </button>
 
           <div className="nav-item">Commandes</div>
 
@@ -202,7 +212,9 @@ function App() {
 
       {/* CONTENU PRINCIPAL */}
       <main className="content">
-        {activePage === 'catalog' ? (
+        {activePage === 'overview' ? (
+          <Overview />
+        ) : activePage === 'catalog' ? (
           // PAGE CATALOGUE - MongoDB / GraphQL
           <Catalog />
         ) : (

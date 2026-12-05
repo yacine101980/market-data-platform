@@ -1,5 +1,7 @@
 # Market — Phase 1 : bases de donnees & Docker
 
+Le [guide de test Market](docs/TESTS_MARKET.md) contient les commandes de démarrage pour Windows, macOS et Linux et les résultats attendus. Le [journal de suivi](docs/SUIVI_MARKET.md) conserve les preuves de validation.
+
 Starter pack d'etude conforme au sujet « Projet final Market » : trois schemas SQL independants par service (`orders`, `inventory`, `payments`), schema `auth` bonus, collection catalogue MongoDB. Le service Commandes orchestre par API les autres domaines, sans jointures SQL entre services.
 
 > Environnement **local de developpement**, non securise pour une exposition a Internet. Ne jamais publier les mots de passe du fichier `.env`.

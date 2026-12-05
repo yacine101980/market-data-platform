@@ -1,83 +1,47 @@
 import os
-from pyspark.sql import SparkSession
+from datetime import datetime, timezone
+from uuid import uuid4
+
 from pyspark.sql import functions as F
-from pyspark.sql import types as T
+from market_common import kafka_stock, lakehouse_base, parse_stock, raw_stock, spark_session
 
-BUCKET = "market-lakehouse"
-TOPIC = "stock.events"
-PREFIX = f"s3a://{BUCKET}"
-
-spark = (
-    SparkSession.builder
-    .appName("Market-Kafka-Lakehouse")
-    .config("spark.sql.shuffle.partitions", "2")
-    .config("spark.hadoop.fs.s3a.endpoint", "http://minio:9000")
-    .config("spark.hadoop.fs.s3a.endpoint.region", "us-east-1")
-    .config("spark.hadoop.fs.s3a.path.style.access", "true")
-    .config("spark.hadoop.fs.s3a.connection.ssl.enabled", "false")
-    .config(
-        "spark.hadoop.fs.s3a.aws.credentials.provider",
-        "org.apache.hadoop.fs.s3a.SimpleAWSCredentialsProvider",
-    )
-    .config("spark.hadoop.fs.s3a.access.key", os.environ["MINIO_ROOT_USER"])
-    .config("spark.hadoop.fs.s3a.secret.key", os.environ["MINIO_ROOT_PASSWORD"])
-    .getOrCreate()
+RUN_PREFIX = os.getenv("LAKEHOUSE_PREFIX") or (
+    f"runs/{datetime.now(timezone.utc):%Y%m%dT%H%M%SZ}-{uuid4().hex[:8]}"
 )
 
-spark.sparkContext.setLogLevel("WARN")
+PREFIX = lakehouse_base(RUN_PREFIX)
+ZONE_PATHS = {
+    "raw": f"{PREFIX}/raw/stock_events",
+    "bronze": f"{PREFIX}/bronze/stock_events",
+    "silver": f"{PREFIX}/silver/stock_events",
+    "gold": f"{PREFIX}/gold/stock_metrics",
+}
 
-schema = T.StructType([
-    T.StructField("event_id", T.StringType()),
-    T.StructField("event_type", T.StringType()),
-    T.StructField("reservation_key", T.StringType()),
-    T.StructField("product_id", T.IntegerType()),
-    T.StructField("warehouse_id", T.IntegerType()),
-    T.StructField("quantity", T.IntegerType()),
-    T.StructField("remaining_quantity", T.IntegerType()),
-    T.StructField("occurred_at", T.StringType()),
-])
+spark = spark_session("Market-Kafka-Lakehouse")
 
 try:
     kafka = (
-        spark.read.format("kafka")
-        .option("kafka.bootstrap.servers", "kafka:19092")
-        .option("subscribe", TOPIC)
+        kafka_stock(spark.read)
         .option("startingOffsets", "earliest")
         .option("endingOffsets", "latest")
         .load()
     )
 
-    raw = kafka.select(
-        "topic",
-        "partition",
-        "offset",
-        F.col("timestamp").alias("kafka_timestamp"),
-        F.col("value").cast("string").alias("raw_json"),
-    ).cache()
+    raw = raw_stock(kafka).cache()
 
     count = raw.count()
     print(f"MARKET: {count} Kafka messages received", flush=True)
 
     if count > 0:
         # RAW : conserver les messages Kafka tels que recus.
-        raw.write.mode("overwrite").parquet(f"{PREFIX}/raw/stock_events")
+        print(f"MARKET: output prefix {PREFIX}", flush=True)
+        raw.write.parquet(ZONE_PATHS["raw"])
         print("MARKET: RAW written", flush=True)
 
         # BRONZE : parser les champs JSON.
-        bronze = raw.withColumn(
-            "event", F.from_json("raw_json", schema)
-        ).select(
-            "topic",
-            "partition",
-            "offset",
-            "kafka_timestamp",
-            "raw_json",
-            "event.*",
-        )
+        bronze = parse_stock(raw)
 
-        bronze.write.mode("overwrite").parquet(
-            f"{PREFIX}/bronze/stock_events"
-        )
+        bronze.write.parquet(ZONE_PATHS["bronze"])
         print("MARKET: BRONZE written", flush=True)
 
         # SILVER : valider et dedupliquer les evenements metier.
@@ -96,9 +60,7 @@ try:
             .withColumn("occurred_at_utc", F.to_timestamp("occurred_at"))
         )
 
-        silver.write.mode("overwrite").parquet(
-            f"{PREFIX}/silver/stock_events"
-        )
+        silver.write.parquet(ZONE_PATHS["silver"])
         print("MARKET: SILVER written", flush=True)
 
         # GOLD : calculer les mouvements de stock par produit et entrepot.
@@ -120,10 +82,12 @@ try:
             "net_reserved", F.col("total_reserved") - F.col("total_released")
         )
 
-        gold.write.mode("overwrite").parquet(
-            f"{PREFIX}/gold/stock_metrics"
-        )
+        gold.write.parquet(ZONE_PATHS["gold"])
         print("MARKET: GOLD written", flush=True)
+
+        for zone, path in ZONE_PATHS.items():
+            status = "readable with data" if spark.read.parquet(path).take(1) else "readable but empty"
+            print(f"MARKET: {zone.upper()} {status}", flush=True)
 
         gold.show(truncate=False)
         print("MARKET: batch pipeline completed successfully", flush=True)

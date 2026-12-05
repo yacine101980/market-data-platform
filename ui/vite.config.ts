@@ -15,6 +15,16 @@ export default defineConfig({
         changeOrigin: true,
         rewrite: (path) => path.replace(/^\/catalog-api/, ''),
       },
+      '/orders-api': {
+        target: 'http://127.0.0.1:3101',
+        changeOrigin: true,
+        rewrite: (path) => path.replace(/^\/orders-api/, ''),
+      },
+      '/analytics-api': {
+        target: `http://127.0.0.1:${process.env.ANALYTICS_HOST_PORT ?? '3105'}`,
+        changeOrigin: true,
+        rewrite: (path) => path.replace(/^\/analytics-api/, ''),
+      },
     },
   },
 })
