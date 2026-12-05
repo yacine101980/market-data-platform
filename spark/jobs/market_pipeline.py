@@ -7,7 +7,7 @@ from market_common import (
     kafka_stock,
     lakehouse_base,
     raw_stock,
-    rejected_stock_events,
+    rejected_events,
     spark_session,
     stock_event_quality,
     stock_movement_quantity,
@@ -53,7 +53,7 @@ try:
 
         bronze.write.parquet(ZONE_PATHS["bronze"])
         print("MARKET: BRONZE written", flush=True)
-        rejected_stock_events(checked).write.parquet(ZONE_PATHS["quarantine"])
+        rejected_events(checked).write.parquet(ZONE_PATHS["quarantine"])
         print("MARKET: QUARANTINE written", flush=True)
 
         # SILVER : valider et dedupliquer les evenements metier.

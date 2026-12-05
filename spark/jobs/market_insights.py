@@ -5,7 +5,7 @@ from pyspark.sql import functions as F
 
 from market_common import (
     lakehouse_base,
-    rejected_stock_events,
+    rejected_events,
     spark_session,
     stock_event_quality,
     stock_movement_quantity,
@@ -81,7 +81,7 @@ def run_insights(spark, root, watermark, window, threshold, available_now):
 
 def run_quarantine(spark, root):
     raw = spark.readStream.format("delta").load(f"{root}/raw/stock_events")
-    rejected = rejected_stock_events(stock_event_quality(raw))
+    rejected = rejected_events(stock_event_quality(raw))
     table_path = f"{root}/quarantine/stock_events"
     spark.createDataFrame([], rejected.schema).write.format("delta").mode("ignore").save(table_path)
     append_delta(rejected, table_path, f"{root}/checkpoints/quarantine", available_now=True).awaitTermination()

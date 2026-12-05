@@ -168,7 +168,7 @@ docker compose --env-file .env -p market-p0 --profile streaming \
   --conf spark.jars.ivy=/tmp/ivy /opt/spark/jobs/market_activity.py
 ```
 
-Résultat attendu dans SILO sous le préfixe indiqué. Raw contient **4 messages**. Silver contient **1 clic et 1 réception valide**, avec les identifiants d’événement et les coordonnées Kafka pour les retrouver. La réception invalide et le rejeu restent en Raw.
+Résultat attendu dans SILO sous le préfixe indiqué. Raw contient **4 messages**. Silver contient **1 clic et 1 réception valide**, avec les identifiants d’événement et les coordonnées Kafka pour les retrouver. `quarantine/activity_events` référence la réception à quantité nulle avec le motif `invalid_delivery`. Le doublon du clic reste visible en Raw et Silver le compte une seule fois. Relancer le traitement avec le même préfixe et le même topic pour vérifier qu’il reste une seule ligne en quarantaine.
 
 ## Test 8 · Approvisionner et corriger le stock
 

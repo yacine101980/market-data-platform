@@ -6,7 +6,15 @@ import re
 from pyspark.sql import functions as F
 from pyspark.sql import types as T
 
-from market_common import TOPIC, kafka_topic, lakehouse_base, raw_stock, spark_session
+from market_common import (
+    TOPIC,
+    kafka_topic,
+    lakehouse_base,
+    parse_event,
+    raw_stock,
+    rejected_events,
+    spark_session,
+)
 from market_insights import append_delta
 
 
@@ -23,34 +31,54 @@ SCHEMA = T.StructType([
 ])
 
 
-def curated_activity(raw):
-    events = raw.withColumn("event", F.from_json("raw_json", SCHEMA)).select(
-        "topic", "partition", "offset", "kafka_timestamp", "event.*",
-    ).withColumn("occurred_at_utc", F.try_to_timestamp("occurred_at"))
-    click = (
-        (F.col("event_type") == "catalog.product_viewed")
-        & F.col("visitor_ref").rlike(UUID)
+def activity_event_quality(raw):
+    events = parse_event(raw, SCHEMA).withColumn("occurred_at_utc", F.try_to_timestamp("occurred_at"))
+    click = F.col("event_type") == "catalog.product_viewed"
+    delivery = F.col("event_type") == "delivery.received"
+    valid_click = (
+        F.col("visitor_ref").rlike(UUID)
         & F.col("warehouse_id").isNull()
         & F.col("quantity").isNull()
     )
-    delivery = (
-        (F.col("event_type") == "delivery.received")
-        & F.col("visitor_ref").isNull()
+    valid_delivery = (
+        F.col("visitor_ref").isNull()
         & (F.col("warehouse_id") > 0)
         & (F.col("quantity") > 0)
     )
-    return (
-        events.filter(
-            (F.col("schema_version") == 1) & F.col("event_id").rlike(UUID)
-            & (F.col("product_id") > 0)
-            & F.col("occurred_at").rlike(r"(Z|[+-][0-9]{2}:[0-9]{2})$")
-            & (F.col("occurred_at_utc") <= F.col("kafka_timestamp") + F.expr("INTERVAL 5 MINUTES"))
-            & (click | delivery)
+    timestamp = F.col("occurred_at_utc")
+    timestamp_with_offset = F.col("occurred_at").rlike(r"(Z|[+-][0-9]{2}:[0-9]{2})$")
+    reason = (
+        F.when(F.col("_missing_payload") | F.col("_corrupt_record").isNotNull(), "invalid_payload")
+        .when(F.coalesce(F.col("schema_version"), F.lit(0)) != 1, "unsupported_schema_version")
+        .when(~F.coalesce(F.col("event_id").rlike(UUID), F.lit(False)), "invalid_event_id")
+        .when(F.coalesce(F.col("product_id"), F.lit(0)) <= 0, "invalid_product_id")
+        .when(~F.coalesce(click | delivery, F.lit(False)), "unsupported_event_type")
+        .when(click & ~F.coalesce(valid_click, F.lit(False)), "invalid_click")
+        .when(delivery & ~F.coalesce(valid_delivery, F.lit(False)), "invalid_delivery")
+        .when(
+            timestamp.isNull() | F.col("kafka_timestamp").isNull() | ~F.coalesce(timestamp_with_offset, F.lit(False)),
+            "invalid_timestamp",
         )
-        .drop("occurred_at")
+        .when(timestamp > F.col("kafka_timestamp") + F.expr("INTERVAL 5 MINUTES"), "future_timestamp")
+    )
+    return events.withColumn("rejection_reason", reason).drop("_corrupt_record", "_missing_payload")
+
+
+def curated_activity(raw):
+    return (
+        activity_event_quality(raw)
+        .filter(F.col("rejection_reason").isNull())
+        .drop("occurred_at", "raw_json", "rejection_reason")
         .withWatermark("occurred_at_utc", "2 minutes")
         .dropDuplicatesWithinWatermark(["event_id"])
     )
+
+
+def write_activity(spark, root, zone, events):
+    table_path = f"{root}/{zone}/activity_events"
+    spark.createDataFrame([], events.schema).write.format("delta").mode("ignore").save(table_path)
+    append_delta(events, table_path, f"{root}/checkpoints/activity-{zone}", available_now=True).awaitTermination()
+    return table_path
 
 
 def main():
@@ -70,16 +98,12 @@ def main():
             .option("failOnDataLoss", "true")
             .load()
         )
-        raw_path = f"{root}/raw/activity_events"
-        raw = raw_stock(source)
-        spark.createDataFrame([], raw.schema).write.format("delta").mode("ignore").save(raw_path)
-        append_delta(raw, raw_path, f"{root}/checkpoints/activity-raw", available_now=True).awaitTermination()
-
-        silver_path = f"{root}/silver/activity_events"
+        raw_path = write_activity(spark, root, "raw", raw_stock(source))
         events = curated_activity(spark.readStream.format("delta").option("withEventTimeOrder", "true").load(raw_path))
-        spark.createDataFrame([], events.schema).write.format("delta").mode("ignore").save(silver_path)
-        append_delta(events, silver_path, f"{root}/checkpoints/activity-silver", available_now=True).awaitTermination()
-        print(f"MARKET: activity Delta tables {raw_path} {silver_path}", flush=True)
+        silver_path = write_activity(spark, root, "silver", events)
+        rejected = rejected_events(activity_event_quality(spark.readStream.format("delta").load(raw_path)))
+        quarantine_path = write_activity(spark, root, "quarantine", rejected)
+        print(f"MARKET: activity Delta tables {raw_path} {silver_path} {quarantine_path}", flush=True)
     finally:
         spark.stop()
 

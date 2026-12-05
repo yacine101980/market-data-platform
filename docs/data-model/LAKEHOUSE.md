@@ -44,7 +44,16 @@ La relecture a retrouvé les deux messages en **Raw v7**, les états historiques
 ## Ventes, clics et livraisons
 
 - **Ventes** · `sales/paid_orders` en Delta, alimenté lorsque `SALES_EVENTS_TOPIC` est renseigné. Le schéma conservé contient `event_id` en texte, `order_id` et `total_cents` en entiers, `paid_at_utc` horodaté et `currency` en texte (`EUR`). Spark contrôle le contrat `order.paid` v1. L’API Ventes ramène les rejeux à une commande par `order_id` et calcule les KPI en heure métier. Ce parcours est vérifié sur messages fictifs. L’activation dépend du producteur réel du membre B.
-- **Clics et livraisons** · Le traitement `market_activity.py` consomme le topic défini par `MARKET_ACTIVITY_TOPIC` et conserve les entrées en Delta dans `raw/activity_events`. Il publie les événements valides dans `silver/activity_events` avec le type, l’identifiant d’événement, le produit, la date UTC et les coordonnées Kafka. Le clic `catalog.product_viewed` porte un `visitor_ref` opaque au format UUID. La réception `delivery.received` porte un entrepôt et une quantité positive. Le doublon est écarté de Silver dans un watermark de deux minutes. Le scénario d’acceptation utilise des producteurs de démonstration. La page Logistique combine les capacités PostgreSQL et les alertes de stock du Lakehouse.
+- **Clics et livraisons** · Le traitement borné `market_activity.py` consomme le topic défini par `MARKET_ACTIVITY_TOPIC` et conserve les entrées en Delta dans `raw/activity_events`. Il publie les événements valides dans `silver/activity_events` avec le type, l’identifiant d’événement, le produit, la date UTC et les coordonnées Kafka. Le clic `catalog.product_viewed` porte un `visitor_ref` opaque au format UUID. La réception `delivery.received` porte un entrepôt et une quantité positive. Silver traite les doublons et les retards avec un watermark de deux minutes. Le scénario d’acceptation utilise des producteurs de démonstration. La page Logistique combine les capacités PostgreSQL et les alertes de stock du Lakehouse.
+
+La table Delta `quarantine/activity_events` contient le premier motif de rejet et les coordonnées Kafka qui permettent de retrouver le message en Raw. Elle conserve cinq colonnes de diagnostic, avec le même format que la quarantaine Stock. Le checkpoint `checkpoints/activity-quarantine` permet de reprendre le traitement sans recopier les rejets déjà traités.
+
+| Contrôle d’activité | Motifs enregistrés |
+|---|---|
+| Décodage et contrat | `invalid_payload`, `unsupported_schema_version`, `unsupported_event_type` |
+| Identifiants | `invalid_event_id`, `invalid_product_id` |
+| Champs métier du clic ou de la réception | `invalid_click`, `invalid_delivery` |
+| Horodatage illisible, sans fuseau ou plus de cinq minutes en avance sur Kafka | `invalid_timestamp`, `future_timestamp` |
 
 ## Conservation et accès
 
@@ -61,4 +70,4 @@ Politique proposée pour la recette commune. Adapter les volumes et la durée à
 | Agrégats Gold et rapports | 90 jours en recette | Vérifier les droits de lecture et les champs retenus. |
 | Outbox publiée | 30 jours en recette | Exclure les événements en attente. Vérifier la réconciliation et la capacité de rejeu avant toute suppression. |
 
-Silver Activité expose uniquement les champs du contrat. Aucun élément de contact n’est nécessaire au scénario. Avec des clients réels, l’identité doit être remplacée en amont par un identifiant opaque et les producteurs doivent refuser les champs de contact avant l’écriture Raw. L’activation de cette politique et la vérification des accès restent des décisions d’exploitation.
+Silver Activité expose uniquement les champs du contrat. La quarantaine préserve les coordonnées Kafka et le motif. Avec des clients réels, l’identité doit être remplacée en amont par un identifiant opaque et les producteurs doivent refuser les champs de contact avant l’écriture Raw. Pour la livraison commune, réserver la lecture de Raw au rôle chargé du diagnostic et séparer l’accès aux agrégats de celui aux messages d’origine. L’activation de cette politique et la vérification des accès restent des décisions d’exploitation.

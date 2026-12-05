@@ -19,7 +19,6 @@ STOCK_SCHEMA = T.StructType([
     T.StructField("occurred_at", T.StringType()),
     T.StructField("adjustment_key", T.StringType()),
     T.StructField("quantity_delta", T.IntegerType()),
-    T.StructField("_corrupt_record", T.StringType()),
 ])
 
 
@@ -89,8 +88,9 @@ def raw_stock(events):
     )
 
 
-def parse_stock(raw):
-    event = F.from_json("raw_json", STOCK_SCHEMA, {"columnNameOfCorruptRecord": "_corrupt_record"})
+def parse_event(raw, schema):
+    schema_with_corrupt_record = T.StructType([*schema.fields, T.StructField("_corrupt_record", T.StringType())])
+    event = F.from_json("raw_json", schema_with_corrupt_record, {"columnNameOfCorruptRecord": "_corrupt_record"})
     return raw.withColumn("event", event).select(
         "topic", "partition", "offset", "kafka_timestamp", "raw_json", "event.*",
         F.col("event").isNull().alias("_missing_payload"),
@@ -124,14 +124,14 @@ def stock_event_quality(raw):
         .when(occurred > F.col("kafka_timestamp") + F.expr("INTERVAL 5 MINUTES"), "future_timestamp")
     )
     return (
-        parse_stock(raw)
+        parse_event(raw, STOCK_SCHEMA)
         .withColumn("occurred_at_utc", occurred)
         .withColumn("rejection_reason", reason)
         .drop("_corrupt_record", "_missing_payload")
     )
 
 
-def rejected_stock_events(checked):
+def rejected_events(checked):
     return checked.filter(F.col("rejection_reason").isNotNull()).select(
         "topic", "partition", "offset", "kafka_timestamp", "rejection_reason",
     )
