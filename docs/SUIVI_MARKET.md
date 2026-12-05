@@ -2,6 +2,57 @@
 
 Point de départ du 5 décembre 2026. La PR nº 3 est fusionnée dans `main` au commit `768f862`. L’audit de référence estime l’avancement à **37 % pour le projet** et **54 % pour le périmètre A**. Les jalons du tableau permettent de mettre à jour ces estimations avec des preuves d’exécution.
 
+## Audit actualisé du 5 décembre 2026
+
+| Périmètre | Poids projet | INIT | Audit précédent | CURRENT | Statut |
+|---|---:|---:|---:|---:|---|
+| A · Catalogue, Stock, Data et trois écrans | 45 % | 12 % | 54 % | **73 %** | Démo Stock reproductible. Finalisation Catalogue et dernières preuves Data. |
+| B · Commandes, Paiement et plateforme | 35 % | 14 % | 14 % | **14 % visibles** | Prototypes de lecture sur les branches publiées. Producteur réel et parcours métier attendus. |
+| Commun · Infrastructure, tests et livraison | 20 % | 36 % | 36 % | **61 %** | Guide, scripts et preuves disponibles. Essai Windows et démo commune à terminer. |
+| **Projet complet** | **100 %** | **17 %** | **37 %** | **50 %** | Stock démontrable. Démo d’achat complète tributaire des lots communs et B. |
+
+Barème conservé depuis l’audit de référence. `0` absent, `25` prototype, `50` implémentation centrale partiellement validée, `75` parcours principal démontré avec des critères restants, `100` critères de fin démontrés. INIT correspond au commit `f832780`. Les notes sont des estimations pondérées à partir des preuves. Les résultats d’un poste ou d’une branche privée restent hors de ce calcul tant qu’ils ne sont pas disponibles.
+
+| Partie A | Poids A | CURRENT | À terminer |
+|---|---:|---:|---|
+| Catalogue | 12 % | **75 %** | Recherche validée sur la branche locale. Prouver l’archivage d’un produit déjà commandé dans le parcours commun. |
+| Stock | 16 % | **75 %** | Confirmer les contrats consommés par Commandes et la restitution via la Saga. |
+| Kafka et Outbox | 14 % | **75 %** | Valider le producteur Commandes/Paiement et les autres flux prévus, dont Clics et Livraisons. |
+| Spark Streaming | 16 % | **75 %** | Valider le flux de vente réel et les scénarios communs. |
+| Lakehouse | 17 % | **75 %** | Dictionnaire et traçabilité Stock validés. Décider de la rétention et vérifier les règles de qualité sur les flux communs. |
+| Logistique | 8 % | **75 %** | Relier la preuve Lakehouse et les événements de livraison à la démonstration. |
+| Vue d’ensemble | 10 % | **75 %** | Relier les KPI de vente aux commandes payées réelles. |
+| Tests et documentation | 7 % | **50 %** | Résultats Windows, automatisation, contrats et dossier final à compléter. |
+
+### DONE et CURRENT
+
+La branche de test `feature/market-stock-streaming` au commit `5b37a16` est publiée et accompagnée de `docs/TESTS_MARKET.md`. Elle comprend Docker/SILO, le batch et le flux continu, l’alerte Stock dans React, l’historique Delta, le scénario d’arrêt/reprise et les KPI de vente vérifiés sur messages fictifs.
+
+Sur la branche locale **`work/market-catalogue`**, GraphQL et React exposent maintenant les attributs variables déjà stockés dans MongoDB. Le formulaire gère le texte, les nombres, les booléens et les structures JSON. La lecture historique, la création, le retrait d’un attribut, la conservation lors d’une modification partielle et l’archivage d’un produit de test ont été vérifiés. L’archivage écrit `inactive`, conformément au schéma MongoDB versionné. Ces changements restent séparés de la version en cours de test sur GitHub.
+
+La même branche ajoute `products(search: String)` à GraphQL. L’argument facultatif utilise l’index texte `search_text` sur le nom et la description des produits actifs. React conserve le filtre partiel sur le nom, la catégorie et l’identifiant. Sur MongoDB de test et dans le navigateur, `artisanal` a retrouvé **Sac en perles** via sa description, `Acces` via la catégorie et `102` via l’identifiant. Le champ vidé réaffiche la liste entière. Le cas vide, l’exclusion des archives et le filtre local quand l’API de recherche échoue sont vérifiés.
+
+Le [dictionnaire Lakehouse](data-model/LAKEHOUSE.md) décrit les zones, les règles de qualité et les décisions de conservation encore ouvertes. La réservation du palier 4 et sa restitution ont été relues dans l’Outbox, Kafka et Delta. Un nouvel essai Stock sur le laboratoire Mac (`smoke-stock-b4d380f2a6f4`) a confirmé le cycle **25 → 23 → 25**, le rejet du stock insuffisant, le rejeu idempotent et les deux événements en Silver **v15** aux offsets Kafka **13 et 14**. La compilation React et les trois tests Catalogue passent. Le lint signale trois avertissements React déjà présents.
+
+### PROBLEMS et ABLE TO END
+
+La preuve Windows est attendue. Le producteur Commandes/Paiement, la Saga, la Gateway et l’Observabilité du membre B ne sont pas disponibles sur les branches publiées auditées. Le contrat proposé permet de tester l’intégration dès que ces événements sont disponibles.
+
+**La démo du périmètre Stock est déjà reproductible.** Les travaux Catalogue, documentation et qualité Lakehouse peuvent avancer pendant les essais. La clôture du projet complet demande le rapport Windows, les parcours d’achat accepté et refusé, les cinq écrans branchés et la soutenance d’équipe.
+
+## Prochaines étapes à exécuter
+
+| Ordre | Responsable | Action | Preuve de fin |
+|---|---|---|---|
+| **1 · Recherche Catalogue** | A | **Validé sur Mac.** Recherche texte indexée dans GraphQL et raccordée à React sur `work/market-catalogue`. | Recherche nom, description, catégorie et identifiant, cas vide, archives, attributs et comportement si l’API de recherche est indisponible. |
+| **En parallèle · Retour Windows** | Testeur Windows + A | Exécuter le [guide](TESTS_MARKET.md) sur le commit publié `5b37a16` et relever tout écart d’installation, de flux ou d’affichage. | Rapport avec versions, commit testé et JSON des scénarios Stock et arrêt/reprise. Chaque échec corrigé est rejoué sur le poste concerné. |
+| **2 · Preuves Lakehouse et Logistique** | A | **Stock validé et documenté.** Dictionnaire, liens entre les zones et trace du topic à l’alerte disponibles. | Réservation et restitution rapprochées par `event_id`. Rétention, règles pour les données clients, Clics et Livraisons restent à traiter avec l’équipe. |
+| **3 · Revue du lot A** | A + équipe | **Candidat prêt pour revue locale.** Tests Catalogue, compilation React et scénario Stock rejoués sur Mac. | Intégrer le retour Windows sur `5b37a16`, préparer les corrections éventuelles et obtenir l’accord de publication de la branche candidate. |
+| **Dès disponibilité · Intégration Commandes et Paiement** | A + B | Valider le contrat `order.paid`, le topic réel, la clé de rejeu et les routes de réservation et restitution. Raccorder le producteur au flux Ventes et à la Vue d’ensemble. | Une commande payée incrémente les KPI une seule fois après rejeu. Un paiement refusé rend les unités réservées. Les contrôles d’accès et la supervision sont vérifiés dans la démonstration commune. |
+| **4 · Livraison et soutenance** | A + B | Terminer les écrans et flux communs, compléter les contrats et ADR, automatiser les contrôles retenus, puis répéter la démonstration avec interruption Spark. | Cinq écrans reliés aux données, démarrage reproductible, preuve de reprise, historique Delta, dossier final et répétition commune. |
+
+Le `git ls-remote` du 5 décembre confirme que la branche publiée pour les essais Windows est toujours à `5b37a16` et qu’aucune nouvelle branche Commandes/Paiement n’est visible. À réception des résultats Windows, relier les résultats au commit testé. À réception de la branche du membre B, traiter l’intégration réelle en priorité pour débloquer la démonstration d’achat.
+
 | Priorité | Jalon | État au 5 décembre | Preuve de fin |
 |---|---|---|---|
 | P0 | Docker et SILO sur le Mac | **Validé sur Mac ARM64.** Docker tourne dans `colima-market-p0`. SILO est sain et le bucket est relisible après redémarrage dans `market-p0_minio_data`. | API S3 prête et bucket relisible après redémarrage. |
