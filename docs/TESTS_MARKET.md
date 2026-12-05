@@ -2,13 +2,15 @@
 
 Utiliser l’environnement de démonstration `market-p0` avec des volumes dédiés. Docker doit exécuter des conteneurs Linux. Depuis Windows, démarrer Docker Desktop. Depuis macOS, démarrer Docker Desktop ou Colima. Sur Linux, démarrer Docker Engine. Les tests utilisent Docker Compose et Python 3.9 ou supérieur. La Vue d’ensemble utilise une version de Node compatible avec le verrouillage de l’interface, par exemple Node 24.
 
-La revue et la démo utilisent le laboratoire Mac ARM64 avec Colima. Le test sur le poste Windows est reporté en raison de l’espace disque disponible. Les commandes PowerShell sont conservées pour reprendre cet essai.
+Les preuves détaillées de la démo proviennent du laboratoire Mac ARM64 avec Colima. L’utilisatrice a confirmé le bon fonctionnement sur Windows du merge `4fafa1d` de `main`. Les tests 1 à 8 s’appuient sur cette version. Les tests 9 et 10 demandent le candidat `work/market-stock-quarantine`.
 
 ## Préparer la branche et le projet
 
 ```text
-git clone --branch feature/market-stock-streaming https://github.com/yacine101980/market-data-platform.git market-data-platform
+git clone --branch main --single-branch https://github.com/yacine101980/market-data-platform.git market-data-platform
 cd market-data-platform
+git switch --detach 4fafa1d
+git log -1 --oneline
 docker context show
 docker version
 ```

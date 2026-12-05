@@ -26,9 +26,9 @@ Barème conservé depuis l’audit de référence. `0` absent, `25` prototype, `
 
 ### DONE et CURRENT
 
-Le 5 décembre 2026, l’utilisatrice a confirmé que la recette fonctionne également sur Windows. Le bilan Windows cite la correction locale `01a4ec0`. Son contenu reste à comparer au candidat `485e58a` testé sur Mac. Le nouvel emplacement éventuel de l’image Docker n’a pas été relevé.
+**Recette Windows.** L’utilisatrice confirme le bon fonctionnement sur la version fusionnée `4fafa1d`. Le commit local `01a4ec0` correspond à un essai antérieur. Le nouvel emplacement éventuel de l’image Docker n’a pas été relevé.
 
-**Publication sur `main`.** La branche `work/market-integration` a été poussée. La [PR nº 4](https://github.com/yacine101980/market-data-platform/pull/4) a été fusionnée le 5 décembre 2026 à 22 h 00, heure de Paris. `main` pointe sur `4fafa1d`, qui intègre le candidat `485e58a` et les corrections Stock `df8d639`. La correction Windows `01a4ec0` attend la comparaison avec le contenu du poste Windows.
+**Publication sur `main`.** La branche `work/market-integration` a été poussée. La PR nº 4 a été fusionnée le 5 décembre 2026 à 22 h 00, heure de Paris. `main` pointe sur `4fafa1d`, qui intègre le candidat `485e58a` et les corrections Stock `df8d639`. [PR nº 4](https://github.com/yacine101980/market-data-platform/pull/4)
 
 **Build de `main`.** React et les sept services applicatifs Docker ont été construits sur le commit publié `4fafa1d`. Le lint React présente trois avertissements déjà connus et zéro erreur. Les trois tests unitaires Catalogue et les trois tests Ventes passent sur le candidat de même contenu. Pour utiliser la correction de stock sur une base déjà initialisée, appliquer `database/postgres/init/031_stock_adjustments.sql`. La migration a été vérifiée sur une base neuve et sur le schéma précédent, avec un rejeu qui conserve le Stock et l’Outbox existants.
 
@@ -64,25 +64,18 @@ Le Mac ARM64 avec Docker dans Colima sert de référence pour les preuves détai
 
 ## Plan de la suite après les recettes Mac et Windows
 
-La recette du lot A avec Commandes et Paiement simulés sert de référence de non-régression. `main` contient le candidat A et les corrections Stock depuis la PR nº 4 (`4fafa1d`). La correction Windows `01a4ec0` figure dans le bilan Windows. GitHub ne retrouve pas ce commit et les huit branches publiées examinées ne donnent pas accès au raccordement métier Commandes/Paiement. [Branches GitHub](https://github.com/yacine101980/market-data-platform/branches)
+La recette du lot A avec Commandes et Paiement simulés sur le merge `4fafa1d` sert de référence de non-régression. Le raccordement métier Commandes/Paiement reste attendu. [Branches GitHub](https://github.com/yacine101980/market-data-platform/branches)
 
 | Palier | Responsable et état | Travail | Critère de fin |
 |---|---|---|---|
-| **P0.1 · Base de recette commune** | A · PR nº 4 fusionnée dans `main`, diff Windows attendu | Comparer `01a4ec0` à `main` (`4fafa1d`), notamment pour Compose et les versions Spark/Delta. Reprendre les changements utiles. | Une même révision est relevée sur Mac et Windows. Spark démarre et écrit dans SILO. Le scénario Stock avec reprise retrouve les deux événements une seule fois. |
+| **P0.1 · Base de recette commune** | A · Référence confirmée | Utiliser le merge `4fafa1d` comme point de départ des prochaines recettes. | Compilation vérifiée sur Mac. Bon fonctionnement sur Windows confirmé par l’utilisatrice sur cette version. |
 | **P0.2 · Mouvements manuels Stock** | A · Validé dans le laboratoire isolé | `POST /v1/stock/adjust`, migration, Outbox et lecture Spark livrés dans `df8d639`. | Provisionnement, corrections signées, rejeu concurrent, refus `409` et trace API → Silver démontrés. Le calcul Gold des réservations et restitutions est vérifié. |
 | **P1.1 · Qualité et gouvernance Lakehouse** | A · Quarantaines, droits Stock et inventaire vérifiés en laboratoire | Préparer la lecture de `paid_orders` en recette commune. Faire valider les durées de rétention, les accès partagés et les champs clients avant l’usage des sources réelles. | Les deux quarantaines, les droits Stock et l’inventaire ont des preuves. La lecture Ventes et les décisions d’exploitation restent à valider. |
 | **P1.2 · Achat réel et services B** | A + B · Attend la branche de B | Confirmer `order.paid`, le topic, la clé Kafka et les routes de la Saga. Exécuter le test 5 du [guide](TESTS_MARKET.md) avec les vrais services. Vérifier Gateway, JWT, rôles, observabilité et les alertes qui dépendent de ces événements. | Une commande payée incrémente les KPI une seule fois après rejeu. Un refus déclenche la restitution par la Saga. Les routes protégées répondent selon le rôle et la dégradation d’un service est visible. |
 | **P2.1 · Vérifications automatiques** | A · Commandes validées en local | Publier le candidat et relever le résultat du workflow GitHub Actions sur le commit publié. | React, Compose et les 11 tests passent sur GitHub Actions. |
 | **P2.2 · Livraison et soutenance** | A + B · Après intégration | Relier les cinq écrans aux services de l’équipe, finaliser les contrats, ADR, schémas et dossier technique. Répéter la démo commune sur une révision identifiée. | Une autre personne suit le guide de démarrage, rejoue l’achat et la panne Spark, puis retrouve les preuves et les versions Delta dans le dossier. |
 
-Pour les prochains changements, créer les branches depuis `main`. La branche `work/market-integration` reste la référence de la PR nº 4. La comparaison Windows peut avancer dès réception du diff. Si la branche du membre B devient disponible, commencer sa recette d’intégration et relever les écarts de contrat avant d’adapter le flux Ventes.
-
-Pour identifier la révision testée et les fichiers de la correction, exécuter depuis le dépôt sur Windows. Ces commandes lisent l’historique.
-
-```powershell
-git rev-parse --short HEAD
-git show --format=short --name-status 01a4ec0
-```
+Pour les prochains changements, créer les branches depuis `main`. La branche `work/market-integration` reste la référence de la PR nº 4. Si la branche du membre B devient disponible, commencer sa recette d’intégration et relever les écarts de contrat avant d’adapter le flux Ventes.
 
 | Priorité | Jalon | État au 5 décembre | Preuve de fin |
 |---|---|---|---|
