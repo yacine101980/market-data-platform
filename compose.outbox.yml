@@ -1,0 +1,24 @@
+
+services:
+  inventory-outbox-worker:
+    build: ./services/inventory-service
+
+    restart: unless-stopped
+
+    command:
+      - node
+      - src/workers/outbox.publisher.js
+
+    environment:
+      DB_HOST: postgres
+      DB_PORT: "5432"
+      DB_NAME: market_db
+      DB_USER: inventory_svc
+      DB_PASSWORD: ${INVENTORY_DB_PASSWORD:?Definir INVENTORY_DB_PASSWORD}
+      KAFKA_BROKER: kafka:19092
+
+    depends_on:
+      postgres:
+        condition: service_healthy
+      kafka:
+        condition: service_started
