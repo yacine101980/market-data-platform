@@ -114,4 +114,18 @@ docker compose --env-file .env -p market-p0 exec -T catalog-service npm test
 docker compose --env-file .env -p market-p0 exec -T catalog-service npm run test:e2e
 ```
 
+## Test 5 · Raccorder le producteur Commandes et Paiement
+
+Relever le commit du producteur, le topic de paiement, le format de la clé Kafka, les routes et les comptes de test pour créer une commande et simuler chaque résultat de paiement. Le [contrat v1 proposé](contracts/order-paid-v1.schema.json) attend `order.paid` après confirmation, un `event_id` stable au rejeu, la clé Kafka `order_id` et un montant en centimes d’euro. Si le producteur fournit un contrat différent, comparer les champs et convenir du raccordement avant l’essai.
+
+Dans un projet de test avec un préfixe Delta dédié, renseigner `SALES_EVENTS_TOPIC` avec le topic convenu. Garder `LAKEHOUSE_STREAM_PREFIX` commun à Spark et à l’API, et stable lors de la reprise. Démarrer les services du guide et ceux requis par la branche Commandes/Paiement. Sur un préfixe neuf, attendre `status=ready` sur `GET /v1/dashboard/sales` avant la première commande et relever les valeurs initiales. Exécuter les scénarios le même jour métier, déterminé par `SALES_BUSINESS_TIMEZONE`.
+
+| Essai | Preuve attendue |
+|---|---|
+| **Paiement accepté** | Créer et régler une commande via l’API du producteur. Relever son `order_id`, la clé Kafka, la partition, l’offset et l’`event_id`. Retrouver la commande dans `sales/paid_orders`. L’API et la Vue d’ensemble affichent une commande payée de plus et un chiffre d’affaires augmenté du montant convenu. |
+| **Rejeu** | Utiliser le rejeu prévu par le producteur, puis contrôler le même identifiant et le même montant. Les KPI restent à la valeur de l’essai accepté. |
+| **Paiement refusé** | Relever la quantité initiale et la clé de réservation. Vérifier la réservation et sa restitution dans l’Outbox Stock, Kafka et Silver. La quantité finale est identique à la quantité initiale et les KPI Ventes restent à la valeur précédente. |
+
+Joindre les réponses expurgées et les coordonnées Kafka au rapport. Utiliser uniquement des commandes fictives dans le laboratoire. Le scénario de messages synthétiques du test 3 couvre le calcul Ventes. Le scénario de refus ci-dessus nécessite la Saga réelle pour prouver la restitution automatique.
+
 Consigner le système, le commit, le rapport JSON du test Stock et le résultat de l’alerte dans le [journal de suivi](SUIVI_MARKET.md). Le parcours Stock a aussi été rejoué depuis Linux ARM64 dans la VM Colima du Mac.
