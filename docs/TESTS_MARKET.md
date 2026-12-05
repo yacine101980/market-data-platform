@@ -2,13 +2,15 @@
 
 Utiliser l’environnement de démonstration `market-p0` avec des volumes dédiés. Docker doit exécuter des conteneurs Linux. Depuis Windows, démarrer Docker Desktop. Depuis macOS, démarrer Docker Desktop ou Colima. Sur Linux, démarrer Docker Engine. Les tests utilisent Docker Compose et Python 3.9 ou supérieur. La Vue d’ensemble utilise une version de Node compatible avec le verrouillage de l’interface, par exemple Node 24.
 
-La revue et la démo utilisent le laboratoire Mac ARM64 avec Colima. Le test sur le poste Windows est reporté en raison de l’espace disque disponible. Les commandes PowerShell sont conservées pour reprendre cet essai.
+Les preuves détaillées de la démo proviennent du laboratoire Mac ARM64 avec Colima. L’utilisatrice a confirmé le bon fonctionnement sur Windows du merge `4fafa1d` de `main`. Les tests 1 à 8 s’appuient sur cette version. Les tests 9 et 10 demandent le candidat `work/market-stock-quarantine`.
 
 ## Préparer la branche et le projet
 
 ```text
-git clone --branch feature/market-stock-streaming https://github.com/yacine101980/market-data-platform.git market-data-platform
+git clone --branch main --single-branch https://github.com/yacine101980/market-data-platform.git market-data-platform
 cd market-data-platform
+git switch --detach 4fafa1d
+git log -1 --oneline
 docker context show
 docker version
 ```
@@ -168,7 +170,7 @@ docker compose --env-file .env -p market-p0 --profile streaming \
   --conf spark.jars.ivy=/tmp/ivy /opt/spark/jobs/market_activity.py
 ```
 
-Résultat attendu dans SILO sous le préfixe indiqué. Raw contient **4 messages**. Silver contient **1 clic et 1 réception valide**, avec les identifiants d’événement et les coordonnées Kafka pour les retrouver. La réception invalide et le rejeu restent en Raw.
+Résultat attendu dans SILO sous le préfixe indiqué. Raw contient **4 messages**. Silver contient **1 clic et 1 réception valide**, avec les identifiants d’événement et les coordonnées Kafka pour les retrouver. `quarantine/activity_events` référence la réception à quantité nulle avec le motif `invalid_delivery`. Le doublon du clic reste visible en Raw et Silver le compte une seule fois. Relancer le traitement avec le même préfixe et le même topic pour vérifier qu’il reste une seule ligne en quarantaine.
 
 ## Test 8 · Approvisionner et corriger le stock
 
@@ -187,4 +189,36 @@ python3 scripts/smoke_stock_adjustments.py --env-file .env --project market-smok
 
 Le test crée une position fictive à **25 unités**. Deux requêtes concurrentes avec la même clé ajoutent **une seule fois 3 unités**. Un retrait ramène à **25**, un retrait excessif répond `409` et le nettoyage ramène la position fictive à zéro. Le rapport JSON compare le signe, l’identifiant d’événement et les coordonnées Kafka entre Raw et Silver. Le [contrat OpenAPI Stock](contracts/stock-v1.openapi.yml) décrit `POST /v1/stock/adjust` et les réponses du service.
 
+## Test 9 · Isoler les événements Stock invalides
+
+Dans un projet de recette dédié, démarrer Kafka, SILO et le flux Stock. Publier ce message fictif mal formé dans `stock.events`, puis attendre son arrivée dans Raw Delta. Utiliser le nom du projet employé pour le démarrage.
+
+Avec PowerShell
+
+```powershell
+'{"event_id":' | docker compose --env-file .env -p market-smoke-quarantaine -f compose.streaming.yml exec -T kafka /opt/kafka/bin/kafka-console-producer.sh --bootstrap-server kafka:19092 --topic stock.events
+```
+
+Avec Bash ou Zsh
+
+```sh
+printf '%s\n' '{"event_id":' | docker compose --env-file .env -p market-smoke-quarantaine -f compose.streaming.yml exec -T kafka /opt/kafka/bin/kafka-console-producer.sh --bootstrap-server kafka:19092 --topic stock.events
+```
+
+Le traitement de maintenance réutilise le préfixe de ce flux (`LAKEHOUSE_STREAM_PREFIX`). Sur un profil à mémoire limitée, mettre `spark-stream` en pause une fois le message en Raw et le relancer avec le même checkpoint après le traitement.
+
+```text
+docker compose --env-file .env -p market-smoke-quarantaine -f compose.streaming.yml -f compose.lakehouse.yml -f compose.spark.yml --profile streaming-maintenance run --rm spark-quarantine
+```
+
+Attendu · Un motif `invalid_payload` apparaît dans `quarantine/stock_events`. Relever la partition et l’offset, retrouver le message en Raw et vérifier son absence de Silver. Relancer `spark-quarantine` avec le même préfixe pour vérifier que sa ligne est toujours présente une seule fois. La même quarantaine est disponible en Parquet sous le préfixe d’exécution du batch Stock. Voir le [dictionnaire Lakehouse](data-model/LAKEHOUSE.md#quarantaine-des-événements-stock).
+
 Consigner le système, le commit, le rapport JSON du test Stock et le résultat de l’alerte dans le [journal de suivi](SUIVI_MARKET.md). Le parcours Stock a aussi été rejoué depuis Linux ARM64 dans la VM Colima du Mac.
+
+## Test 10 · Vérifier les droits Analytics et l’inventaire Lakehouse
+
+Sur un bucket de recette avec une table Silver Stock alimentée, appliquer le [compte de lecture Analytics](data-model/LAKEHOUSE.md#compte-de-lecture-analytics) et lancer Analytics avec ses identifiants. `GET /v1/dashboard/summary` doit répondre HTTP `200` avec `delta_version`. Avec le même compte, la lecture d’un objet existant en Raw, le listage à la racine du bucket et une écriture dans Silver doivent être refusés. Vérifier les droits dans la recette fictive avant toute activation dans un environnement partagé.
+
+Exécuter l’[inventaire avant rétention](data-model/LAKEHOUSE.md#inventaire-avant-une-décision-de-rétention) au moyen du compte habilité au listage. Vérifier les comptes par zone et les lots batch à revoir. Les objets des tables Delta et leurs checkpoints figurent dans les comptes. Les métadonnées des objets doivent rester identiques avant et après le test.
+
+Le workflow **Vérification Market Data Platform** exécute la compilation et le lint React, les tests unitaires Lakehouse, Catalogue et Ventes ainsi que la validation Compose sur GitHub Actions. Le test de droits SILO et le parcours Kafka → Spark → SILO se rejouent dans le laboratoire Docker.

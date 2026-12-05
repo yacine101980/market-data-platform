@@ -15,6 +15,19 @@ Le batch Silver retient les réservations, restitutions et corrections qui respe
 
 L’API de correction publie `stock.adjusted`. Raw et Bronze gardent `adjustment_key` et `quantity_delta` signé. Silver conserve les colonnes existantes. Pour une correction, `reservation_key` porte la clé de ce mouvement et `quantity` le delta signé. Les agrégats `total_reserved`, `total_released` et `net_reserved` comptent les réservations et les restitutions comme auparavant. `event_count` inclut les corrections. La quantité restante d’une correction peut déclencher ou lever une alerte Stock.
 
+## Quarantaine des événements Stock
+
+Le batch Parquet et le flux Delta appliquent les mêmes contrôles de validité avant de produire Silver. Chaque événement invalide est référencé dans `quarantine/stock_events` par `topic`, `partition`, `offset`, `kafka_timestamp` et `rejection_reason`. La ligne indique le premier motif de rejet. Les coordonnées Kafka permettent de retrouver le contenu d’origine en Raw.
+
+| Contrôle | Motifs enregistrés |
+|---|---|
+| Message illisible ou structure incompatible | `invalid_payload` |
+| Identifiants absents ou invalides | `missing_event_id`, `missing_movement_key`, `invalid_product_id`, `invalid_warehouse_id` |
+| Type ou quantité incompatible avec le contrat Stock | `unsupported_event_type`, `invalid_remaining_quantity`, `invalid_stock_movement` |
+| Horodatage illisible ou plus de cinq minutes en avance sur Kafka | `invalid_timestamp`, `future_timestamp` |
+
+En streaming, le service de maintenance `spark-quarantine` lit les nouveaux fichiers de Raw Delta en traitement borné. Il conserve son propre checkpoint sous `checkpoints/quarantine`. La déduplication et le watermark de Silver gèrent les doublons et les retards. Un événement valide arrivé trop tard pour Silver en continu peut figurer en Silver lors d’un batch couvrant sa période.
+
 La Vue d’ensemble appelle `GET /v1/dashboard/summary`. L’API lit la version courante de Silver Delta et conserve le dernier mouvement par couple entrepôt-produit, en départageant les dates avec les coordonnées Kafka. Elle renvoie les alertes et `delta_version`. L’alerte utilise `STOCK_ALERT_THRESHOLD` et la condition `remaining_quantity <= seuil`. Le seuil par défaut est 5. Le profil de démonstration utilise 24.
 
 ## Trajet d’une réservation vérifiée
@@ -31,13 +44,22 @@ La relecture a retrouvé les deux messages en **Raw v7**, les états historiques
 ## Ventes, clics et livraisons
 
 - **Ventes** · `sales/paid_orders` en Delta, alimenté lorsque `SALES_EVENTS_TOPIC` est renseigné. Le schéma conservé contient `event_id` en texte, `order_id` et `total_cents` en entiers, `paid_at_utc` horodaté et `currency` en texte (`EUR`). Spark contrôle le contrat `order.paid` v1. L’API Ventes ramène les rejeux à une commande par `order_id` et calcule les KPI en heure métier. Ce parcours est vérifié sur messages fictifs. L’activation dépend du producteur réel du membre B.
-- **Clics et livraisons** · Le traitement `market_activity.py` consomme le topic défini par `MARKET_ACTIVITY_TOPIC` et conserve les entrées en Delta dans `raw/activity_events`. Il publie les événements valides dans `silver/activity_events` avec le type, l’identifiant d’événement, le produit, la date UTC et les coordonnées Kafka. Le clic `catalog.product_viewed` porte un `visitor_ref` opaque au format UUID. La réception `delivery.received` porte un entrepôt et une quantité positive. Le doublon est écarté de Silver dans un watermark de deux minutes. Le scénario d’acceptation utilise des producteurs de démonstration. La page Logistique combine les capacités PostgreSQL et les alertes de stock du Lakehouse.
+- **Clics et livraisons** · Le traitement borné `market_activity.py` consomme le topic défini par `MARKET_ACTIVITY_TOPIC` et conserve les entrées en Delta dans `raw/activity_events`. Il publie les événements valides dans `silver/activity_events` avec le type, l’identifiant d’événement, le produit, la date UTC et les coordonnées Kafka. Le clic `catalog.product_viewed` porte un `visitor_ref` opaque au format UUID. La réception `delivery.received` porte un entrepôt et une quantité positive. Silver traite les doublons et les retards avec un watermark de deux minutes. Le scénario d’acceptation utilise des producteurs de démonstration. La page Logistique combine les capacités PostgreSQL et les alertes de stock du Lakehouse.
+
+La table Delta `quarantine/activity_events` contient le premier motif de rejet et les coordonnées Kafka qui permettent de retrouver le message en Raw. Elle conserve cinq colonnes de diagnostic, avec le même format que la quarantaine Stock. Le checkpoint `checkpoints/activity-quarantine` permet de reprendre le traitement sans recopier les rejets déjà traités.
+
+| Contrôle d’activité | Motifs enregistrés |
+|---|---|
+| Décodage et contrat | `invalid_payload`, `unsupported_schema_version`, `unsupported_event_type` |
+| Identifiants | `invalid_event_id`, `invalid_product_id` |
+| Champs métier du clic ou de la réception | `invalid_click`, `invalid_delivery` |
+| Horodatage illisible, sans fuseau ou plus de cinq minutes en avance sur Kafka | `invalid_timestamp`, `future_timestamp` |
 
 ## Conservation et accès
 
 Le dépôt ne fixe pas de politique métier de durée pour Kafka, les sorties Parquet, les tables Delta, les checkpoints et l’Outbox. La lecture des versions historiques a été démontrée dans le laboratoire. Avant livraison commune, l’équipe doit fixer les durées des Raw et des agrégats, la fenêtre d’historique Delta, ainsi que l’alignement de la rétention Kafka sur le délai de reprise et de rejeu. Toute règle de suppression doit tenir compte des versions Delta et des checkpoints encore nécessaires.
 
-Le schéma Stock de démonstration contient des identifiants métier et une clé de réservation. La version Ventes contient un identifiant de commande et un montant. Un rapprochement avec des systèmes clients peut rendre ces données identifiantes. Pour les flux réels, l’équipe doit confirmer la liste des champs autorisés, la minimisation, l’accès par service et le traitement des demandes de suppression. Les lecteurs applicatifs peuvent recevoir des identifiants S3 dédiés en lecture seule. La politique de droits effective reste à vérifier avec l’équipe.
+Le schéma Stock de démonstration contient des identifiants métier et une clé de réservation. La version Ventes contient un identifiant de commande et un montant. Un rapprochement avec des systèmes clients peut rendre ces données identifiantes. Pour les flux réels, l’équipe doit confirmer la liste des champs autorisés, la minimisation, l’accès par service et le traitement des demandes de suppression.
 
 Politique proposée pour la recette commune. Adapter les volumes et la durée à la fenêtre contractuelle de rejeu avant toute activation.
 
@@ -48,4 +70,26 @@ Politique proposée pour la recette commune. Adapter les volumes et la durée à
 | Agrégats Gold et rapports | 90 jours en recette | Vérifier les droits de lecture et les champs retenus. |
 | Outbox publiée | 30 jours en recette | Exclure les événements en attente. Vérifier la réconciliation et la capacité de rejeu avant toute suppression. |
 
-Silver Activité expose uniquement les champs du contrat. Aucun élément de contact n’est nécessaire au scénario. Avec des clients réels, l’identité doit être remplacée en amont par un identifiant opaque et les producteurs doivent refuser les champs de contact avant l’écriture Raw. L’activation de cette politique et la vérification des accès restent des décisions d’exploitation.
+Silver Activité expose uniquement les champs du contrat. La quarantaine préserve les coordonnées Kafka et le motif. Avec des clients réels, l’identité doit être remplacée en amont par un identifiant opaque et les producteurs doivent refuser les champs de contact avant l’écriture Raw. Pour la livraison commune, réserver la lecture de Raw au rôle chargé du diagnostic et séparer l’accès aux agrégats de celui aux messages d’origine. L’activation de cette politique et la vérification des accès restent des décisions d’exploitation.
+
+### Compte de lecture Analytics
+
+Depuis la racine du dépôt, générer la politique avec le nom du bucket et la valeur de `LAKEHOUSE_STREAM_PREFIX` de la recette. Les exemples utilisent `python`, `mcli` et les redirections de Bash, Zsh ou PowerShell 7.4+. Selon l’installation, la commande Python peut s’appeler `python3`.
+
+```sh
+python scripts/lakehouse_governance.py analytics-policy --bucket market-lakehouse --stream-prefix streams/recette > analytics-stock-policy.json
+```
+
+La lecture et le listage sont limités à `silver/stock_events`, journal Delta compris. Ajouter `--include-sales` pour autoriser aussi `sales/paid_orders`. Une personne administrant SILO peut créer la politique avec `mcli admin policy create` et l’attacher au compte de service dédié avec `mcli admin policy attach`. Renseigner les identifiants de ce compte dans `ANALYTICS_S3_ACCESS_KEY` et `ANALYTICS_S3_SECRET_KEY` via le `.env` local ignoré par Git ou via le gestionnaire de secrets de l’environnement.
+
+Avec les données fictives du laboratoire, `GET /v1/dashboard/summary` a lu Silver Delta avec le compte dédié. Les essais de lecture de Raw, de listage à la racine du bucket et d’écriture dans Silver ont été refusés. La lecture Ventes avec ce compte est à vérifier dans une recette contenant la table `paid_orders`.
+
+### Inventaire avant une décision de rétention
+
+Utiliser un alias `market` déjà configuré avec un compte habilité à inventorier le bucket. Ici `&&` lance le rapport uniquement si le listage complet réussit. Les exemples conservent les fichiers de travail dans le dossier parent du dépôt.
+
+```sh
+mcli ls --recursive --json market/market-lakehouse > ../market-inventory.jsonl && python scripts/lakehouse_governance.py retention-report --stream-prefix streams/recette --batch-review-days 90 --inventory ../market-inventory.jsonl > ../market-retention-report.json
+```
+
+Le rapport compte les objets du flux par zone et regroupe les sorties batch produites sous les préfixes `runs/<horodatage>-<id>/`. Un lot passe en revue lorsque son objet le plus récent est antérieur à la date de référence moins le seuil choisi. Le seuil de 90 jours sert au tri pour la revue. Les tables Delta, les checkpoints et les autres objets restent dans l’inventaire. Le rapport lit uniquement les métadonnées du listage et ne supprime aucun objet.

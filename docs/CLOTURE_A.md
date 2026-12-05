@@ -2,7 +2,7 @@
 
 Référence de recette. Laboratoire Mac ARM64 avec Docker dans Colima. Le scénario utilise des commandes et des paiements fictifs et fait circuler leurs effets dans les services et les données du lot A. Les prix proviennent du Catalogue GraphQL. Les quantités proviennent de PostgreSQL. Kafka, Spark et SILO alimentent les alertes et les ventes de la Vue d’ensemble.
 
-**Recette de démonstration validée le 5 décembre 2026 avec la partie B simulée.** Le barème du projet complet situe le lot A à **86 %**. Les critères ci-dessous portent sur la démonstration et la remise du candidat.
+**Recette de démonstration validée le 5 décembre 2026 avec la partie B simulée.** L’utilisatrice a confirmé le bon fonctionnement sur Windows du merge `4fafa1d` de `main`. Le bilan de la version fusionnée situe le lot A à **86 %**. Les critères ci-dessous portent sur la démonstration et la remise du candidat.
 
 ## Critères d’acceptation
 

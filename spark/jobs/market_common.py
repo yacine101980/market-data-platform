@@ -88,9 +88,12 @@ def raw_stock(events):
     )
 
 
-def parse_stock(raw):
-    return raw.withColumn("event", F.from_json("raw_json", STOCK_SCHEMA)).select(
+def parse_event(raw, schema):
+    schema_with_corrupt_record = T.StructType([*schema.fields, T.StructField("_corrupt_record", T.StringType())])
+    event = F.from_json("raw_json", schema_with_corrupt_record, {"columnNameOfCorruptRecord": "_corrupt_record"})
+    return raw.withColumn("event", event).select(
         "topic", "partition", "offset", "kafka_timestamp", "raw_json", "event.*",
+        F.col("event").isNull().alias("_missing_payload"),
     )
 
 
@@ -103,6 +106,35 @@ def valid_stock_movement():
         & (F.col("remaining_quantity") >= 0)
     )
     return (F.col("quantity") > 0) & (reservation | adjustment)
+
+
+def stock_event_quality(raw):
+    occurred = F.try_to_timestamp("occurred_at")
+    known_type = F.col("event_type").isin("stock.reserved", "stock.released", "stock.adjusted")
+    reason = (
+        F.when(F.col("_missing_payload") | F.col("_corrupt_record").isNotNull(), "invalid_payload")
+        .when(F.coalesce(F.length(F.trim("event_id")), F.lit(0)) == 0, "missing_event_id")
+        .when(F.coalesce(F.length(F.trim("reservation_key")), F.lit(0)) == 0, "missing_movement_key")
+        .when(F.coalesce(F.col("product_id"), F.lit(0)) <= 0, "invalid_product_id")
+        .when(F.coalesce(F.col("warehouse_id"), F.lit(0)) <= 0, "invalid_warehouse_id")
+        .when(~F.coalesce(known_type, F.lit(False)), "unsupported_event_type")
+        .when(F.coalesce(F.col("remaining_quantity"), F.lit(-1)) < 0, "invalid_remaining_quantity")
+        .when(~F.coalesce(valid_stock_movement(), F.lit(False)), "invalid_stock_movement")
+        .when(occurred.isNull() | F.col("kafka_timestamp").isNull(), "invalid_timestamp")
+        .when(occurred > F.col("kafka_timestamp") + F.expr("INTERVAL 5 MINUTES"), "future_timestamp")
+    )
+    return (
+        parse_event(raw, STOCK_SCHEMA)
+        .withColumn("occurred_at_utc", occurred)
+        .withColumn("rejection_reason", reason)
+        .drop("_corrupt_record", "_missing_payload")
+    )
+
+
+def rejected_events(checked):
+    return checked.filter(F.col("rejection_reason").isNotNull()).select(
+        "topic", "partition", "offset", "kafka_timestamp", "rejection_reason",
+    )
 
 
 def stock_movement_quantity():

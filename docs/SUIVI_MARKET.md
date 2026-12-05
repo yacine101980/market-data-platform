@@ -6,33 +6,49 @@ Point de départ du 5 décembre 2026. La PR nº 3 est fusionnée dans `main` au 
 
 | Périmètre | Poids projet | INIT | Audit précédent | CURRENT | Statut |
 |---|---:|---:|---:|---:|---|
-| A · Catalogue, Stock, Data et trois écrans | 45 % | 12 % | 54 % | **86 %** | Recette de démonstration validée avec Commandes et Paiement simulés. |
+| A · Catalogue, Stock, Data et trois écrans | 45 % | 12 % | 54 % | **90 %** | Démo avec B simulée validée. Quarantaines, accès Stock en lecture seule et inventaire Lakehouse vérifiés sur le candidat local. |
 | B · Commandes, Paiement et plateforme | 35 % | 14 % | 14 % | **14 % visibles** | Prototypes de lecture sur les branches publiées. Producteur réel et parcours métier attendus. |
-| Commun · Infrastructure, tests et livraison | 20 % | 36 % | 36 % | **61 %** | Guide, scripts et preuves disponibles sur Mac. Démo commune à terminer. |
-| **Projet complet** | **100 %** | **17 %** | **37 %** | **56 %** | Lot A montrable sur Mac. Parcours métier, plateforme B et livraison commune à terminer. |
+| Commun · Infrastructure, tests et livraison | 20 % | 36 % | 36 % | **61 %** | Recette Windows confirmée. Commandes du workflow vérifiées localement. Exécution GitHub et démo commune à terminer. |
+| **Projet complet** | **100 %** | **17 %** | **37 %** | **58 %** | Démo du lot A validée. Parcours métier, plateforme B et livraison commune à terminer. |
 
 Barème conservé depuis l’audit de référence. `0` absent, `25` prototype, `50` implémentation centrale partiellement validée, `75` parcours principal démontré avec des critères restants, `100` critères de fin démontrés. INIT correspond au commit `f832780`. Les notes sont des estimations pondérées à partir des preuves. Les résultats d’un poste ou d’une branche privée restent hors de ce calcul tant qu’ils ne sont pas disponibles.
 
 | Partie A | Poids A | CURRENT | À terminer |
 |---|---:|---:|---|
-| Catalogue | 12 % | **75 %** | Disponibilité visible et archivage d’un produit commandé vérifié en simulation. Provisionnement initial du stock via une API à compléter. |
-| Stock | 16 % | **75 %** | Réservation, restitution, rejeu et refus validés. Ajustement manuel du stock et Saga réelle à intégrer. |
+| Catalogue | 12 % | **75 %** | Disponibilité, archivage en simulation et provisionnement du stock via l’API mis en place. Vérifier les règles Catalogue dans le parcours Commandes réel. |
+| Stock | 16 % | **100 % en recette A** | Réservation, restitution, refus, provisionnement, correction et rejeu concurrent vérifiés. Saga réelle à intégrer pour la recette commune. |
 | Kafka et Outbox | 14 % | **100 % en recette A** | Producteurs de démonstration et traitements Kafka validés pour Stock, ventes et activité. Raccorder les producteurs métier. |
 | Spark Streaming | 16 % | **100 % en recette A** | Fenêtres, reprise, alertes et ventes vérifiées sur les scénarios de démo. Raccorder les événements de vente du producteur réel. |
-| Lakehouse | 17 % | **75 %** | Qualité, dictionnaire et traçabilité validés. Politique de rétention et accès aux données clients à approuver pour la livraison commune. |
+| Lakehouse | 17 % | **75 %** | Qualité, traçabilité, quarantaines, inventaire et droits Analytics Stock vérifiés. Confirmer les accès Ventes et les décisions de conservation avant usage des données clients. |
 | Logistique | 8 % | **100 % en recette A** | Capacités PostgreSQL et alertes Lakehouse affichées. Réception fictive vérifiée en Silver. |
 | Vue d’ensemble | 10 % | **75 %** | Ventes, heures, taux de rupture et alertes Stock reliés aux API. Alertes d’abandon, d’échec et de pic à couvrir dans le parcours commun. |
 | Tests et documentation | 7 % | **100 % en recette A** | Scénarios reproductibles, preuves et contrat OpenAPI Stock. Revue d’équipe et publication du candidat à planifier. |
 
 ### DONE et CURRENT
 
+**Recette Windows.** L’utilisatrice confirme le bon fonctionnement sur la version fusionnée `4fafa1d`. Le commit local `01a4ec0` correspond à un essai antérieur. Le nouvel emplacement éventuel de l’image Docker n’a pas été relevé.
+
+**Publication sur `main`.** La branche `work/market-integration` a été poussée. La PR nº 4 a été fusionnée le 5 décembre 2026 à 22 h 00, heure de Paris. `main` pointe sur `4fafa1d`, qui intègre le candidat `485e58a` et les corrections Stock `df8d639`. [PR nº 4](https://github.com/yacine101980/market-data-platform/pull/4)
+
+**Build de `main`.** React et les sept services applicatifs Docker ont été construits sur le commit publié `4fafa1d`. Le lint React présente trois avertissements déjà connus et zéro erreur. Les trois tests unitaires Catalogue et les trois tests Ventes passent sur le candidat de même contenu. Pour utiliser la correction de stock sur une base déjà initialisée, appliquer `database/postgres/init/031_stock_adjustments.sql`. La migration a été vérifiée sur une base neuve et sur le schéma précédent, avec un rejeu qui conserve le Stock et l’Outbox existants.
+
+**Recette des corrections.** Une position fictive a été provisionnée à **25 unités**. Un ajout concurrent rejoué avec la même clé a abouti à **28**, le retrait à **25** et le retrait excessif à HTTP `409`. Quatre corrections ont été retrouvées dans Raw et Silver avec leur signe et leurs informations Kafka. Le batch a relu les quatre zones et écarté la correction mal formée. Les totaux de réservation et de restitution sont conservés. Le scénario Stock d’origine avec arrêt et reprise Spark passe toujours. Un second essai a créé un article dans le Catalogue, constaté l’absence de position, puis lu **7 unités disponibles** après provisionnement par l’API Stock.
+
+**Quarantaine Stock.** Le commit local `6ccb568` sur `work/market-stock-quarantine` part de `main` (`4fafa1d`). Le batch et le flux ont archivé **11 messages fictifs** en Raw. La quarantaine a isolé **6 événements invalides** avec leur motif et leurs coordonnées Kafka. Silver a dédupliqué un message dans les deux traitements. Il reste **3 événements en Silver Delta** et **4 en Silver batch**, l’événement valide tardif étant hors du watermark du flux continu. Le rejeu du traitement borné a conservé exactement six lignes en quarantaine.
+
+**Quarantaine Activité.** Le commit local `9829668` étend le contrôle aux clics et aux réceptions en entrepôt. La recette a retrouvé **12 messages fictifs en Raw**, **3 événements valides en Silver** et **7 rejets en quarantaine**. Silver a écarté un doublon et un événement trop tardif. Le traitement relancé avec le même checkpoint a conservé exactement sept rejets. L’adresse de contact fictive présente en Raw ne se trouve ni en Silver ni en quarantaine.
+
+**Accès Analytics et inventaire Lakehouse.** Sur la branche locale `work/market-stock-quarantine`, Analytics a retourné HTTP `200` sur Silver Stock, version Delta `3`, avec un compte dédié. SILO a refusé la lecture de Raw, le listage à la racine du bucket et une écriture dans Silver. L’inventaire a compté **9 objets Raw**, **13 Silver**, **29 de checkpoint** et **un lot batch récent**. La comparaison du listage complet avant et après est identique.
+
+**Vérifications automatisées.** Le workflow couvre React, Compose et les tests Lakehouse, Catalogue et Ventes. Ses commandes passent sur le Mac avec Colima, dont **11 tests unitaires** et les deux configurations Compose. Le lint signale trois avertissements React déjà connus. Le lancement sur GitHub Actions attend la publication du candidat.
+
 La [clôture de la démonstration du lot A](CLOTURE_A.md) est validée sur Mac avec Commandes et Paiement simulés. La répétition a compté **une commande à 159,80 € après rejeu** et a restitué les unités après un refus. Le retour à **25 unités** est confirmé. La commande simulée conserve la référence du produit archivé. Le scénario d’activité a conservé **quatre messages en Raw** et **deux événements valides en Silver**. Le navigateur a affiché les trois écrans du lot A alimentés par les API candidates. Les pourcentages utilisent le barème initial et gardent les exigences de livraison commune.
 
 La branche de test `feature/market-stock-streaming` au commit `5b37a16` est publiée et accompagnée de `docs/TESTS_MARKET.md`. Elle comprend Docker/SILO, le batch et le flux continu, l’alerte Stock dans React, l’historique Delta, le scénario d’arrêt/reprise et les KPI de vente vérifiés sur messages fictifs.
 
-Sur la branche locale **`work/market-catalogue`**, GraphQL et React exposent maintenant les attributs variables déjà stockés dans MongoDB. Le formulaire gère le texte, les nombres, les booléens et les structures JSON. La lecture historique, la création, le retrait d’un attribut, la conservation lors d’une modification partielle et l’archivage d’un produit de test ont été vérifiés. L’archivage écrit `inactive`, conformément au schéma MongoDB versionné. Ces changements restent séparés de la version en cours de test sur GitHub.
+Le Catalogue intégré par la PR nº 4 expose dans GraphQL et React les attributs variables déjà stockés dans MongoDB. Le formulaire gère le texte, les nombres, les booléens et les structures JSON. La lecture historique, la création, le retrait d’un attribut, la conservation lors d’une modification partielle et l’archivage d’un produit de test ont été vérifiés. L’archivage écrit `inactive`, conformément au schéma MongoDB versionné.
 
-La même branche ajoute `products(search: String)` à GraphQL. L’argument facultatif utilise l’index texte `search_text` sur le nom et la description des produits actifs. React conserve le filtre partiel sur le nom, la catégorie et l’identifiant. Sur MongoDB de test et dans le navigateur, `artisanal` a retrouvé **Sac en perles** via sa description, `Acces` via la catégorie et `102` via l’identifiant. Le champ vidé réaffiche la liste entière. Le cas vide, l’exclusion des archives et le filtre local quand l’API de recherche échoue sont vérifiés.
+La requête GraphQL `products(search: String)` utilise l’index texte `search_text` sur le nom et la description des produits actifs. React conserve le filtre partiel sur le nom, la catégorie et l’identifiant. Sur MongoDB de test et dans le navigateur, `artisanal` a retrouvé **Sac en perles** via sa description, `Acces` via la catégorie et `102` via l’identifiant. Le champ vidé réaffiche la liste entière. Le cas vide, l’exclusion des archives et le filtre local quand l’API de recherche échoue sont vérifiés.
 
 Le [dictionnaire Lakehouse](data-model/LAKEHOUSE.md) décrit les zones, les règles de qualité et les décisions de conservation encore ouvertes. La réservation du palier 4 et sa restitution ont été relues dans l’Outbox, Kafka et Delta. Un essai Stock sur le laboratoire Mac (`smoke-stock-b4d380f2a6f4`) a confirmé le cycle **25 → 23 → 25**, le rejet du stock insuffisant, le rejeu idempotent et les deux événements en Silver **v15** aux offsets Kafka **13 et 14**.
 
@@ -42,27 +58,29 @@ Lors de la répétition Mac avec arrêt Spark (`smoke-stock-c468e8416e5c`), l’
 
 ### PROBLEMS et ABLE TO END
 
-Le poste Windows manque d’espace de stockage. Son essai est reporté et sort du chemin critique. Le Mac ARM64 avec Docker dans Colima sert de référence pour la revue et la démo, avec une preuve complémentaire depuis le client Linux de la VM. L’installation sur Windows reste non vérifiée.
+Le Mac ARM64 avec Docker dans Colima sert de référence pour les preuves détaillées de la démo, avec un essai complémentaire depuis le client Linux de la VM. La recette Windows est confirmée par l’utilisatrice.
 
 **La démo Stock est reproductible et la revue du lot A peut avancer sur Mac.** La clôture du projet complet demande encore les parcours d’achat accepté et refusé, les cinq écrans branchés et la répétition d’équipe. Le producteur Commandes/Paiement, la Saga, la Gateway et l’Observabilité du membre B restent attendus sur les branches auditées. Les pourcentages conservent le même barème.
 
-## Prochaines étapes à exécuter
+## Plan de la suite après les recettes Mac et Windows
 
-| Ordre | Responsable | Action | Preuve de fin |
+La recette du lot A avec Commandes et Paiement simulés sur le merge `4fafa1d` sert de référence de non-régression. Le raccordement métier Commandes/Paiement reste attendu. [Branches GitHub](https://github.com/yacine101980/market-data-platform/branches)
+
+| Palier | Responsable et état | Travail | Critère de fin |
 |---|---|---|---|
-| **1 · Recherche Catalogue** | A | **Validé sur Mac.** Recherche texte indexée dans GraphQL et raccordée à React sur `work/market-catalogue`. | Recherche nom, description, catégorie et identifiant, cas vide, archives, attributs et comportement si l’API de recherche est indisponible. |
-| **2 · Preuves Lakehouse et Logistique** | A | **Stock validé et documenté.** Dictionnaire, liens entre les zones et trace du topic à l’alerte disponibles. | Réservation et restitution rapprochées par `event_id`. Rétention, règles pour les données clients, Clics et Livraisons restent à traiter avec l’équipe. |
-| **3 · Revue du lot A** | A + équipe | **Vérifications locales passées.** Cinq tests Catalogue, compilation React et preuve Stock avec reprise Spark sur Mac. | La revue du candidat et l’accord de publication peuvent avancer avec les preuves du [guide](TESTS_MARKET.md). |
-| **Dès disponibilité · Intégration Commandes et Paiement** | A + B | **Procédure prête dans le test 5 du guide.** Confirmer le contrat `order.paid`, le topic réel, la clé Kafka et les routes de test du producteur et de la Saga. | Une commande payée incrémente les KPI une seule fois après rejeu. Un paiement refusé rend les unités réservées. Les contrôles d’accès et la supervision sont vérifiés dans la démonstration commune. |
-| **4 · Livraison et soutenance** | A + B | Terminer les écrans et flux communs, compléter les contrats et ADR, automatiser les contrôles retenus, puis répéter la démonstration avec interruption Spark. | Cinq écrans reliés aux données, démarrage reproductible, preuve de reprise, historique Delta, dossier final et répétition commune. |
-| **Reporté · Portabilité Windows** | A + testeur Windows | Reprendre l’essai une fois le stockage du poste rétabli. | Relever la version Docker, le commit testé et le rapport Stock. |
+| **P0.1 · Base de recette commune** | A · Référence confirmée | Utiliser le merge `4fafa1d` comme point de départ des prochaines recettes. | Compilation vérifiée sur Mac. Bon fonctionnement sur Windows confirmé par l’utilisatrice sur cette version. |
+| **P0.2 · Mouvements manuels Stock** | A · Validé dans le laboratoire isolé | `POST /v1/stock/adjust`, migration, Outbox et lecture Spark livrés dans `df8d639`. | Provisionnement, corrections signées, rejeu concurrent, refus `409` et trace API → Silver démontrés. Le calcul Gold des réservations et restitutions est vérifié. |
+| **P1.1 · Qualité et gouvernance Lakehouse** | A · Quarantaines, droits Stock et inventaire vérifiés en laboratoire | Préparer la lecture de `paid_orders` en recette commune. Faire valider les durées de rétention, les accès partagés et les champs clients avant l’usage des sources réelles. | Les deux quarantaines, les droits Stock et l’inventaire ont des preuves. La lecture Ventes et les décisions d’exploitation restent à valider. |
+| **P1.2 · Achat réel et services B** | A + B · Attend la branche de B | Confirmer `order.paid`, le topic, la clé Kafka et les routes de la Saga. Exécuter le test 5 du [guide](TESTS_MARKET.md) avec les vrais services. Vérifier Gateway, JWT, rôles, observabilité et les alertes qui dépendent de ces événements. | Une commande payée incrémente les KPI une seule fois après rejeu. Un refus déclenche la restitution par la Saga. Les routes protégées répondent selon le rôle et la dégradation d’un service est visible. |
+| **P2.1 · Vérifications automatiques** | A · Commandes validées en local | Publier le candidat et relever le résultat du workflow GitHub Actions sur le commit publié. | React, Compose et les 11 tests passent sur GitHub Actions. |
+| **P2.2 · Livraison et soutenance** | A + B · Après intégration | Relier les cinq écrans aux services de l’équipe, finaliser les contrats, ADR, schémas et dossier technique. Répéter la démo commune sur une révision identifiée. | Une autre personne suit le guide de démarrage, rejoue l’achat et la panne Spark, puis retrouve les preuves et les versions Delta dans le dossier. |
 
-Le `git ls-remote` du 5 décembre a confirmé la branche publiée à `5b37a16` et l’absence de nouvelle branche Commandes/Paiement visible. À réception de la branche du membre B, l’intégration réelle devient prioritaire pour débloquer la démonstration d’achat.
+Pour les prochains changements, créer les branches depuis `main`. La branche `work/market-integration` reste la référence de la PR nº 4. Si la branche du membre B devient disponible, commencer sa recette d’intégration et relever les écarts de contrat avant d’adapter le flux Ventes.
 
 | Priorité | Jalon | État au 5 décembre | Preuve de fin |
 |---|---|---|---|
 | P0 | Docker et SILO sur le Mac | **Validé sur Mac ARM64.** Docker tourne dans `colima-market-p0`. SILO est sain et le bucket est relisible après redémarrage dans `market-p0_minio_data`. | API S3 prête et bucket relisible après redémarrage. |
-| P0 | Configuration multiplateforme | Compose vérifié sur Mac et rejoué avec le client Linux ARM64 de la VM Colima. Validation Windows reportée pour cause de stockage. | Preuves Mac et Linux ARM64 dans Colima pour la démo. Consigner séparément les futurs essais sur un hôte Linux indépendant ou Windows. |
+| P0 | Configuration multiplateforme | Compose vérifié sur Mac et rejoué avec le client Linux ARM64 de la VM Colima. Recette Windows confirmée par l’utilisatrice. | Preuves Mac et Linux ARM64 dans Colima, et retour de recette Windows. L’essai sur un hôte Linux indépendant reste ouvert. |
 | P0 | Batch Kafka → Spark → SILO | **Validé sur Mac ARM64 avec un événement Stock synthétique.** | Une ligne relue dans les quatre zones d’un préfixe de test. |
 | P1 | Stock → Outbox → Kafka → batch | **P1.1 validé sur Mac ARM64.** Réservation, restitution et rejeux vérifiés. Les deux événements concordent dans l’Outbox, Kafka et Silver. | Une réservation via l’API apparaît avec le même `event_id` dans l’Outbox, Kafka et la zone Silver. Le rejeu de la requête garde la quantité et le nombre d’événements inchangés. |
 | P1 | Spark Structured Streaming | **Paliers 2 et 3 validés sur Mac ARM64.** | Fenêtre, watermark, déduplication et reprise avec le même checkpoint. |
@@ -119,7 +137,7 @@ Le script `scripts/smoke_stock_lakehouse.py` a été exécuté depuis **Linux AR
 
 Lors du test d’interruption `smoke-stock-86ca14afd393`, l’Outbox a publié deux événements pendant l’arrêt de Spark. Le préfixe Delta en contenait zéro pour cette clé à ce moment-là. À la reprise, Raw est passé de la version **6 à 7** et Silver a retrouvé chaque événement une fois, aux offsets Kafka **11 et 12**. Le stock final est revenu à **25 unités**.
 
-Cette preuve couvre le client Linux ARM64 et le moteur Linux du laboratoire. La démo s’appuie sur ce laboratoire Mac. Les essais sur un hôte Linux indépendant et sur Windows restent à réaliser pour qualifier ces installations.
+Cette preuve couvre le client Linux ARM64 et le moteur Linux du laboratoire. La recette Windows a également été confirmée par l’utilisatrice. L’installation sur un hôte Linux indépendant reste à qualifier.
 
 ## Preuve P1.1 du 5 décembre 2026
 
@@ -224,7 +242,7 @@ docker compose --env-file .env -p market-p0 -f compose.lakehouse.yml -f compose.
 
 - **5 décembre** — Le profil Mac dédié a été créé. Docker 29.2.1 tourne sous Linux ARM64 dans Colima. SILO et Kafka sont sains. Les ports hôte, le bucket, le préfixe, l’adresse HTTPS et les noms de volumes existants ont été vérifiés dans la configuration Compose.
 - **Preuve P0 du batch** — Spark 4.1.3 a lu un événement synthétique injecté directement dans `stock.events`, puis écrit et relu les quatre sorties sous `s3a://market-lakehouse/runs/20261205T162623Z-87b5c495`. Les fichiers Parquet ont été retrouvés après un redémarrage de SILO.
-- **Volumes historiques** — Le déplacement Windows vers `D:` reste à vérifier sur le poste concerné. Sur un volume PostgreSQL déjà initialisé, appliquer la migration Outbox prévue dans `database/postgres/migrations/` lorsque ce changement est autorisé.
+- **Volumes historiques** — La recette Windows est confirmée. Le chemin de l’image disque Docker n’a pas été relevé. Sur un volume PostgreSQL déjà initialisé, appliquer la migration Outbox prévue dans `database/postgres/migrations/` lorsque ce changement est autorisé.
 - **Secrets** — Le ZIP d’origine contient des identifiants locaux et des sauvegardes. Ils restent dans l’archive. La rotation du secret historique se traite séparément des identifiants neufs du profil de test.
 
 [Déployer SILO dans un conteneur](https://silo.pgsty.com/operations/deployments/baremetal-deploy-minio-as-a-container/) · [Profils Colima](https://colima.run/docs/profiles/)
