@@ -19,10 +19,10 @@ export class CatalogResolver {
     private readonly catalogService: CatalogService,
   ) {}
 
-  // 1. Afficher tous les produits actifs
+  // 1. Lister ou rechercher les produits actifs
   @Query()
-  async products() {
-    return this.catalogService.products();
+  async products(@Args('search') search?: string | null) {
+    return this.catalogService.products(search);
   }
 
   // 2. Rechercher un produit par identifiant

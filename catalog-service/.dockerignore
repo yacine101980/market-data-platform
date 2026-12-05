@@ -1,1 +1,7 @@
-
+**/.env
+**/.env.*
+**/.aws
+**/.git
+node_modules
+dist
+coverage

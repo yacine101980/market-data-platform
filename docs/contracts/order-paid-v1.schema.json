@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Commande payée Market v1",
+  "description": "Contrat proposé au membre B. Le producteur émet cet événement après la confirmation du paiement.",
+  "type": "object",
+  "required": ["schema_version", "event_type", "event_id", "order_id", "occurred_at", "total_cents", "currency"],
+  "properties": {
+    "schema_version": {"const": 1},
+    "event_type": {"const": "order.paid"},
+    "event_id": {"type": "string", "format": "uuid"},
+    "order_id": {"type": "integer", "minimum": 1, "maximum": 2147483647},
+    "occurred_at": {"type": "string", "format": "date-time"},
+    "total_cents": {"type": "integer", "minimum": 1, "maximum": 2147483647},
+    "currency": {"const": "EUR"}
+  }
+}

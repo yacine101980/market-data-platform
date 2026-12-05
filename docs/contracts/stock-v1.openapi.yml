@@ -1,0 +1,196 @@
+openapi: 3.1.0
+info:
+  title: API Stock Market
+  version: 1.0.0
+  description: Contrat actuel du service Stock. Utiliser une clé stable par ligne de commande et par opération de réservation.
+servers:
+  - url: http://127.0.0.1:3102
+    description: Environnement local de démonstration
+paths:
+  /v1/stock/availability:
+    get:
+      operationId: getStockAvailability
+      summary: Lire la disponibilité totale des produits suivis
+      responses:
+        '200':
+          description: Quantités disponibles, tous entrepôts confondus
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [service, count, data]
+                properties:
+                  service: { const: inventory-service }
+                  count: { type: integer, minimum: 0 }
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      required: [product_id, available_units]
+                      properties:
+                        product_id: { $ref: '#/components/schemas/PositiveId' }
+                        available_units: { type: integer, minimum: 0 }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /v1/stock/reserve:
+    post:
+      operationId: reserveStock
+      summary: Réserver atomiquement la quantité demandée
+      description: Le rejeu avec la même clé et les mêmes champs retrouve une réservation active sans nouveau mouvement. Une clé déjà libérée ou réutilisée avec d’autres champs donne un conflit.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ReserveInput' }
+            example: { reservation_key: order-501-line-1, order_id: 501, product_id: 101, warehouse_id: 1, quantity: 2 }
+      responses:
+        '200': { $ref: '#/components/responses/Reservation' }
+        '400': { $ref: '#/components/responses/Invalid' }
+        '409':
+          description: Clé en conflit, stock insuffisant ou stock inexistant
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /v1/stock/release:
+    post:
+      operationId: releaseStock
+      summary: Restituer une réservation
+      description: Le rejeu sur une réservation déjà libérée confirme la restitution sans créditer les unités une deuxième fois.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reservation_key]
+              properties:
+                reservation_key: { $ref: '#/components/schemas/ReservationKey' }
+            example: { reservation_key: order-501-line-1 }
+      responses:
+        '200': { $ref: '#/components/responses/Reservation' }
+        '400': { $ref: '#/components/responses/Invalid' }
+        '404':
+          description: Réservation introuvable
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /v1/stock/adjust:
+    post:
+      operationId: adjustStock
+      summary: Créer une position ou corriger sa quantité
+      description: Utiliser un delta signé et une clé stable. Une correction positive peut créer la position du produit dans un entrepôt existant. Un rejeu identique retourne le résultat initial et ne publie aucun nouvel événement.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AdjustmentInput' }
+            example: { adjustment_key: inventaire-101-1, product_id: 101, warehouse_id: 1, quantity_delta: 3 }
+      responses:
+        '200':
+          description: Correction appliquée ou résultat d’un rejeu
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [service, adjustment]
+                properties:
+                  service: { const: inventory-service }
+                  adjustment:
+                    allOf:
+                      - $ref: '#/components/schemas/AdjustmentInput'
+                      - type: object
+                        required: [event_id, remaining_quantity, already_processed, created_at]
+                        properties:
+                          event_id: { type: string, format: uuid }
+                          remaining_quantity: { type: integer, minimum: 0, maximum: 2147483647 }
+                          already_processed: { type: boolean }
+                          created_at: { type: string, format: date-time }
+        '400': { $ref: '#/components/responses/Invalid' }
+        '409':
+          description: Clé réutilisée avec d’autres champs, entrepôt inconnu, position absente pour un retrait ou quantité incompatible avec le stock et les réservations actives
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+components:
+  schemas:
+    PositiveId: { type: integer, minimum: 1, maximum: 2147483647 }
+    ReservationKey:
+      type: string
+      minLength: 1
+      maxLength: 128
+      description: Les espaces en début et fin sont retirés avant validation.
+    ReserveInput:
+      type: object
+      required: [reservation_key, product_id, warehouse_id, quantity]
+      properties:
+        reservation_key: { $ref: '#/components/schemas/ReservationKey' }
+        order_id:
+          oneOf:
+            - $ref: '#/components/schemas/PositiveId'
+            - type: 'null'
+        product_id: { $ref: '#/components/schemas/PositiveId' }
+        warehouse_id: { $ref: '#/components/schemas/PositiveId' }
+        quantity: { $ref: '#/components/schemas/PositiveId' }
+    AdjustmentInput:
+      type: object
+      required: [adjustment_key, product_id, warehouse_id, quantity_delta]
+      properties:
+        adjustment_key:
+          type: string
+          minLength: 1
+          maxLength: 128
+          description: Clé de correction durable. Les espaces aux extrémités sont retirés avant validation.
+        product_id: { $ref: '#/components/schemas/PositiveId' }
+        warehouse_id: { $ref: '#/components/schemas/PositiveId' }
+        quantity_delta:
+          type: integer
+          minimum: -2147483647
+          maximum: 2147483647
+          not: { const: 0 }
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error: { type: string }
+        service: { const: inventory-service }
+  responses:
+    Reservation:
+      description: État de la réservation retourné par le service Stock
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [service, reservation]
+            properties:
+              service: { const: inventory-service }
+              reservation:
+                allOf:
+                  - $ref: '#/components/schemas/ReserveInput'
+                  - type: object
+                    required: [id, status, already_processed, created_at]
+                    properties:
+                      id: { $ref: '#/components/schemas/PositiveId' }
+                      status: { enum: [RESERVED, RELEASED] }
+                      created_at: { type: string, format: date-time }
+                      remaining_quantity: { type: integer, minimum: 0 }
+                      already_processed: { type: boolean }
+    Invalid:
+      description: JSON invalide ou champs manquants ou invalides
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    TooLarge:
+      description: Corps supérieur à 16 Kio
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    Unavailable:
+      description: Service ou stockage temporairement indisponible
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }

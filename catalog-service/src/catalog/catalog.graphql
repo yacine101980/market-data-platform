@@ -1,4 +1,6 @@
 
+scalar ProductAttributes
+
 type Product {
   product_id: Int!
   name: String!
@@ -6,10 +8,11 @@ type Product {
   price_cents: Int!
   description: String
   status: String!
+  attributes: ProductAttributes
 }
 
 type Query {
-  products: [Product!]!
+  products(search: String): [Product!]!
   product(product_id: Int!): Product
 }
 
@@ -19,6 +22,7 @@ input CreateProductInput {
   category: String!
   price_cents: Int!
   description: String
+  attributes: ProductAttributes
 }
 
 input UpdateProductInput {
@@ -27,6 +31,7 @@ input UpdateProductInput {
   category: String
   price_cents: Int
   description: String
+  attributes: ProductAttributes
 }
 
 type Mutation {

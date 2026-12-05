@@ -1,0 +1,6 @@
+services:
+  mongo:
+    command: ["mongod", "--wiredTigerCacheSizeGB", "0.25"]
+  catalog-service:
+    ports: !override
+      - "127.0.0.1:${CATALOG_DEMO_HOST_PORT:-3003}:3000"

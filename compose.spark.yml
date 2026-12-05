@@ -1,6 +1,6 @@
 
 services:
-  spark-job:
+  spark-job: &spark-job
     image: spark:4.1.3-scala2.13-java17-python3-ubuntu
 
     entrypoint:
@@ -15,17 +15,55 @@ services:
       - "spark.jars.ivy=/tmp/ivy"
       - "/opt/spark/jobs/market_pipeline.py"
 
-    environment:
+    environment: &spark-environment
       HOME: /tmp
       SPARK_LOCAL_HOSTNAME: localhost
       MINIO_ROOT_USER: ${MINIO_ROOT_USER:?Definir MINIO_ROOT_USER}
       MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?Definir MINIO_ROOT_PASSWORD}
+      LAKEHOUSE_BUCKET: ${LAKEHOUSE_BUCKET:-market-lakehouse}
+      LAKEHOUSE_PREFIX: ${LAKEHOUSE_PREFIX:-}
+      LAKEHOUSE_S3_ENDPOINT: ${LAKEHOUSE_S3_ENDPOINT:-http://minio:9000}
+      LAKEHOUSE_S3_REGION: ${LAKEHOUSE_S3_REGION:-us-east-1}
+      SPARK_KAFKA_BOOTSTRAP_SERVERS: ${SPARK_KAFKA_BOOTSTRAP_SERVERS:-kafka:19092}
 
     volumes:
       - ./spark/jobs:/opt/spark/jobs:ro
 
     depends_on:
       kafka:
-        condition: service_started
+        condition: service_healthy
       minio:
-        condition: service_started
+        condition: service_healthy
+
+  spark-stream: &spark-stream
+    <<: *spark-job
+    profiles: ["streaming"]
+    command:
+      - "--master"
+      - "local[2]"
+      - "--packages"
+      - &spark-delta-packages "org.apache.spark:spark-sql-kafka-0-10_2.13:4.1.3,org.apache.hadoop:hadoop-aws:3.4.2,io.delta:delta-spark_2.13:4.1.0"
+      - "--conf"
+      - "spark.jars.ivy=/tmp/ivy"
+      - "/opt/spark/jobs/market_stream.py"
+      - "--with-insights"
+    environment:
+      <<: *spark-environment
+      LAKEHOUSE_STREAM_PREFIX: ${LAKEHOUSE_STREAM_PREFIX:-}
+      STOCK_STREAM_STARTING_OFFSETS: ${STOCK_STREAM_STARTING_OFFSETS:-latest}
+      STOCK_ALERT_THRESHOLD: ${STOCK_ALERT_THRESHOLD:-5}
+      STOCK_WATERMARK_SECONDS: ${STOCK_WATERMARK_SECONDS:-120}
+      STOCK_WINDOW_SECONDS: ${STOCK_WINDOW_SECONDS:-60}
+      SALES_EVENTS_TOPIC: ${SALES_EVENTS_TOPIC:-}
+
+  spark-insights:
+    <<: *spark-stream
+    profiles: ["streaming-maintenance"]
+    command:
+      - "--master"
+      - "local[2]"
+      - "--packages"
+      - *spark-delta-packages
+      - "--conf"
+      - "spark.jars.ivy=/tmp/ivy"
+      - "/opt/spark/jobs/market_insights.py"

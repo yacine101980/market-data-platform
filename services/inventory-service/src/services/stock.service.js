@@ -17,6 +17,11 @@ async function listStock() {
   };
 }
 
+async function listAvailability() {
+  const data = await repository.getAvailability();
+  return { service: serviceName, count: data.length, data };
+}
+
 // 2. Récupérer les entrepôts et calculer leur taux de remplissage
 async function listWarehouses() {
   const warehouses = await repository.getWarehouses();
@@ -103,12 +108,19 @@ async function release(body) {
   };
 }
 
+async function adjust(body) {
+  const adjustment = await repository.adjustStock(dto.validateAdjustment(body));
+  return { service: serviceName, adjustment };
+}
+
 // 7. Exporter les fonctions du service
 module.exports = {
   listStock,
+  listAvailability,
   listWarehouses,
   getSummary,
   health,
   reserve,
-  release
+  release,
+  adjust
 };

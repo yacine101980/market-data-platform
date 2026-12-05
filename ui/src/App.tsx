@@ -2,6 +2,7 @@
 import { useEffect, useState } from 'react'
 import './App.css'
 import Catalog from './pages/Catalog'
+import Overview from './pages/Overview'
 
 type Warehouse = {
   id: number
@@ -31,6 +32,7 @@ type StockResponse = {
   data: Stock[]
 }
 
+type StockAlert = { event_id: string; product_id: number; warehouse_id: number; remaining_quantity: number }
 
 type CatalogProduct = {
   product_id: number
@@ -48,11 +50,36 @@ type CatalogResponse = {
 
 function App() {
   const [productNames, setProductNames] = useState<Record<number, string>>({})
-  const [activePage, setActivePage] = useState<'catalog' | 'logistics'>('logistics')
+  const [activePage, setActivePage] = useState<'overview' | 'catalog' | 'logistics'>('logistics')
   const [stocks, setStocks] = useState<Stock[]>([])
   const [warehouses, setWarehouses] = useState<Warehouse[]>([])
+  const [stockAlerts, setStockAlerts] = useState<StockAlert[] | null>()
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (activePage !== 'logistics') return
+    const controller = new AbortController()
+    let timer: number | undefined
+    async function readAlerts() {
+      try {
+        const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(6000)])
+        const response = await fetch('/analytics-api/v1/dashboard/summary', { signal })
+        if (!response.ok) throw new Error('Synthèse Stock indisponible')
+        const data = await response.json() as { alerts?: StockAlert[] }
+        if (!controller.signal.aborted) setStockAlerts(Array.isArray(data.alerts) ? data.alerts : null)
+      } catch {
+        if (!controller.signal.aborted) setStockAlerts(null)
+      } finally {
+        if (!controller.signal.aborted) timer = window.setTimeout(readAlerts, 5000)
+      }
+    }
+    void readAlerts()
+    return () => {
+      controller.abort()
+      window.clearTimeout(timer)
+    }
+  }, [activePage])
 
   async function loadWarehouses() {
     try {
@@ -141,6 +168,8 @@ function App() {
 
   // Actualisation automatique des données logistiques
   useEffect(() => {
+    if (activePage !== 'logistics') return
+
     void loadWarehouses()
 
     const interval = setInterval(() => {
@@ -148,7 +177,7 @@ function App() {
     }, 10000)
 
     return () => clearInterval(interval)
-  }, [])
+  }, [activePage])
 
   const totalCapacity = warehouses.reduce(
     (sum, warehouse) => sum + warehouse.capacity_units,
@@ -172,7 +201,14 @@ function App() {
         <p className="sidebar-subtitle">Plateforme Data</p>
 
         <nav>
-          <div className="nav-item">Vue d'ensemble</div>
+          <button
+            type="button"
+            className={`nav-item ${activePage === 'overview' ? 'active' : ''}`}
+            aria-current={activePage === 'overview' ? 'page' : undefined}
+            onClick={() => setActivePage('overview')}
+          >
+            Vue d'ensemble
+          </button>
 
           <div className="nav-item">Commandes</div>
 
@@ -202,7 +238,9 @@ function App() {
 
       {/* CONTENU PRINCIPAL */}
       <main className="content">
-        {activePage === 'catalog' ? (
+        {activePage === 'overview' ? (
+          <Overview />
+        ) : activePage === 'catalog' ? (
           // PAGE CATALOGUE - MongoDB / GraphQL
           <Catalog />
         ) : (
@@ -256,6 +294,23 @@ function App() {
                     <p>Entrepôts en alerte</p>
                     <h2>{saturated}</h2>
                   </div>
+                </section>
+
+                <section className="panel" aria-labelledby="logistics-stock-alerts" aria-live="polite">
+                  <h2 id="logistics-stock-alerts">Alertes de stock critique</h2>
+                  {stockAlerts === undefined ? <p>Chargement des alertes…</p> : stockAlerts === null ? (
+                    <p>Alertes de stock indisponibles.</p>
+                  ) : stockAlerts.length === 0 ? <p>Aucune alerte de stock critique.</p> : (
+                    <ul>
+                      {stockAlerts.map((alert) => (
+                        <li key={alert.event_id}>
+                          {productNames[alert.product_id] ?? `Produit ${alert.product_id}`} · {' '}
+                          {warehouses.find(({ id }) => id === alert.warehouse_id)?.name ?? `Entrepôt ${alert.warehouse_id}`} · {' '}
+                          <strong>{alert.remaining_quantity.toLocaleString('fr-FR')} en stock</strong>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
                 </section>
 
                 {/* REMPLISSAGE DES ENTREPÔTS */}
