@@ -187,4 +187,28 @@ python3 scripts/smoke_stock_adjustments.py --env-file .env --project market-smok
 
 Le test crée une position fictive à **25 unités**. Deux requêtes concurrentes avec la même clé ajoutent **une seule fois 3 unités**. Un retrait ramène à **25**, un retrait excessif répond `409` et le nettoyage ramène la position fictive à zéro. Le rapport JSON compare le signe, l’identifiant d’événement et les coordonnées Kafka entre Raw et Silver. Le [contrat OpenAPI Stock](contracts/stock-v1.openapi.yml) décrit `POST /v1/stock/adjust` et les réponses du service.
 
+## Test 9 · Isoler les événements Stock invalides
+
+Dans un projet de recette dédié, démarrer Kafka, SILO et le flux Stock. Publier ce message fictif mal formé dans `stock.events`, puis attendre son arrivée dans Raw Delta. Utiliser le nom du projet employé pour le démarrage.
+
+Avec PowerShell
+
+```powershell
+'{"event_id":' | docker compose --env-file .env -p market-smoke-quarantaine -f compose.streaming.yml exec -T kafka /opt/kafka/bin/kafka-console-producer.sh --bootstrap-server kafka:19092 --topic stock.events
+```
+
+Avec Bash ou Zsh
+
+```sh
+printf '%s\n' '{"event_id":' | docker compose --env-file .env -p market-smoke-quarantaine -f compose.streaming.yml exec -T kafka /opt/kafka/bin/kafka-console-producer.sh --bootstrap-server kafka:19092 --topic stock.events
+```
+
+Le traitement de maintenance réutilise le préfixe de ce flux (`LAKEHOUSE_STREAM_PREFIX`). Sur un profil à mémoire limitée, mettre `spark-stream` en pause une fois le message en Raw et le relancer avec le même checkpoint après le traitement.
+
+```text
+docker compose --env-file .env -p market-smoke-quarantaine -f compose.streaming.yml -f compose.lakehouse.yml -f compose.spark.yml --profile streaming-maintenance run --rm spark-quarantine
+```
+
+Attendu · Un motif `invalid_payload` apparaît dans `quarantine/stock_events`. Relever la partition et l’offset, retrouver le message en Raw et vérifier son absence de Silver. Relancer `spark-quarantine` avec le même préfixe pour vérifier que sa ligne est toujours présente une seule fois. La même quarantaine est disponible en Parquet sous le préfixe d’exécution du batch Stock. Voir le [dictionnaire Lakehouse](data-model/LAKEHOUSE.md#quarantaine-des-événements-stock).
+
 Consigner le système, le commit, le rapport JSON du test Stock et le résultat de l’alerte dans le [journal de suivi](SUIVI_MARKET.md). Le parcours Stock a aussi été rejoué depuis Linux ARM64 dans la VM Colima du Mac.

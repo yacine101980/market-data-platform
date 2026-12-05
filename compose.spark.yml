@@ -67,3 +67,19 @@ services:
       - "--conf"
       - "spark.jars.ivy=/tmp/ivy"
       - "/opt/spark/jobs/market_insights.py"
+
+  spark-quarantine:
+    <<: *spark-stream
+    profiles: ["streaming-maintenance"]
+    command:
+      - "--master"
+      - "local[1]"
+      - "--packages"
+      - *spark-delta-packages
+      - "--conf"
+      - "spark.jars.ivy=/tmp/ivy"
+      - "/opt/spark/jobs/market_insights.py"
+      - "--quarantine"
+    depends_on:
+      minio:
+        condition: service_healthy

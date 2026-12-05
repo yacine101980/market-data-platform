@@ -5,32 +5,22 @@ from pyspark.sql import functions as F
 
 from market_common import (
     lakehouse_base,
-    parse_stock,
+    rejected_stock_events,
     spark_session,
+    stock_event_quality,
     stock_movement_quantity,
-    valid_stock_movement,
 )
 
 
 def stock_events(raw, watermark, threshold):
     return (
-        parse_stock(raw)
-        .withColumn("occurred_at_utc", F.try_to_timestamp("occurred_at"))
-        .filter(
-            (F.length(F.trim("event_id")) > 0)
-            & (F.length(F.trim("reservation_key")) > 0)
-            & (F.col("product_id") > 0)
-            & (F.col("warehouse_id") > 0)
-            & valid_stock_movement()
-            & (F.col("remaining_quantity") >= 0)
-            & F.col("occurred_at_utc").isNotNull()
-            & (F.col("occurred_at_utc") <= F.col("kafka_timestamp") + F.expr("INTERVAL 5 MINUTES"))
-        )
+        stock_event_quality(raw)
+        .filter(F.col("rejection_reason").isNull())
         .withWatermark("occurred_at_utc", watermark)
         .dropDuplicatesWithinWatermark(["event_id"])
         .withColumn("is_low_stock", F.col("remaining_quantity") <= threshold)
         .withColumn("quantity", stock_movement_quantity())
-        .drop("raw_json", "occurred_at", "adjustment_key", "quantity_delta")
+        .drop("raw_json", "occurred_at", "adjustment_key", "quantity_delta", "rejection_reason")
     )
 
 
@@ -89,6 +79,15 @@ def run_insights(spark, root, watermark, window, threshold, available_now):
         spark.streams.awaitAnyTermination()
 
 
+def run_quarantine(spark, root):
+    raw = spark.readStream.format("delta").load(f"{root}/raw/stock_events")
+    rejected = rejected_stock_events(stock_event_quality(raw))
+    table_path = f"{root}/quarantine/stock_events"
+    spark.createDataFrame([], rejected.schema).write.format("delta").mode("ignore").save(table_path)
+    append_delta(rejected, table_path, f"{root}/checkpoints/quarantine", available_now=True).awaitTermination()
+    print(f"MARKET: stock quarantine table {table_path}", flush=True)
+
+
 def insight_settings():
     threshold = int(os.getenv("STOCK_ALERT_THRESHOLD", "5"))
     watermark_seconds = int(os.getenv("STOCK_WATERMARK_SECONDS", "120"))
@@ -105,15 +104,19 @@ def insight_settings():
 def main():
     parser = argparse.ArgumentParser(description="Calculer les alertes et les fenêtres de stock.")
     parser.add_argument("--available-now", action="store_true", help="Traiter les données disponibles puis quitter.")
+    parser.add_argument("--quarantine", action="store_true", help="Traiter uniquement les rejets Stock disponibles dans Raw.")
     args = parser.parse_args()
     prefix = os.getenv("LAKEHOUSE_STREAM_PREFIX", "")
     if not prefix.startswith("streams/"):
         parser.error("LAKEHOUSE_STREAM_PREFIX doit commencer par streams/.")
     root = lakehouse_base(prefix)
-    settings = insight_settings()
+    settings = None if args.quarantine else insight_settings()
     spark = spark_session("Market Stock Insights", delta=True)
     try:
-        run_insights(spark, root, available_now=args.available_now, **settings)
+        if args.quarantine:
+            run_quarantine(spark, root)
+        else:
+            run_insights(spark, root, available_now=args.available_now, **settings)
     finally:
         spark.stop()
 

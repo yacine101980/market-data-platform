@@ -6,11 +6,11 @@ from pyspark.sql import functions as F
 from market_common import (
     kafka_stock,
     lakehouse_base,
-    parse_stock,
     raw_stock,
+    rejected_stock_events,
     spark_session,
+    stock_event_quality,
     stock_movement_quantity,
-    valid_stock_movement,
 )
 
 RUN_PREFIX = os.getenv("LAKEHOUSE_PREFIX") or (
@@ -23,6 +23,7 @@ ZONE_PATHS = {
     "bronze": f"{PREFIX}/bronze/stock_events",
     "silver": f"{PREFIX}/silver/stock_events",
     "gold": f"{PREFIX}/gold/stock_metrics",
+    "quarantine": f"{PREFIX}/quarantine/stock_events",
 }
 
 spark = spark_session("Market-Kafka-Lakehouse")
@@ -46,27 +47,22 @@ try:
         raw.write.parquet(ZONE_PATHS["raw"])
         print("MARKET: RAW written", flush=True)
 
-        # BRONZE : parser les champs JSON.
-        bronze = parse_stock(raw)
+        # BRONZE et quarantaine : conserver le décodage et isoler les rejets.
+        checked = stock_event_quality(raw)
+        bronze = checked.drop("occurred_at_utc", "rejection_reason")
 
         bronze.write.parquet(ZONE_PATHS["bronze"])
         print("MARKET: BRONZE written", flush=True)
+        rejected_stock_events(checked).write.parquet(ZONE_PATHS["quarantine"])
+        print("MARKET: QUARANTINE written", flush=True)
 
         # SILVER : valider et dedupliquer les evenements metier.
         # Un ancien evenement de test sans event_id reste en RAW/BRONZE.
         silver = (
-            bronze
-            .filter(
-                F.col("event_id").isNotNull()
-                & F.col("reservation_key").isNotNull()
-                & F.col("product_id").isNotNull()
-                & F.col("warehouse_id").isNotNull()
-                & valid_stock_movement()
-            )
+            checked.filter(F.col("rejection_reason").isNull())
             .dropDuplicates(["event_id"])
-            .withColumn("occurred_at_utc", F.to_timestamp("occurred_at"))
             .withColumn("quantity", stock_movement_quantity())
-            .drop("adjustment_key", "quantity_delta")
+            .drop("adjustment_key", "quantity_delta", "rejection_reason")
         )
 
         silver.write.parquet(ZONE_PATHS["silver"])

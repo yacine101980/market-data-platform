@@ -15,6 +15,19 @@ Le batch Silver retient les réservations, restitutions et corrections qui respe
 
 L’API de correction publie `stock.adjusted`. Raw et Bronze gardent `adjustment_key` et `quantity_delta` signé. Silver conserve les colonnes existantes. Pour une correction, `reservation_key` porte la clé de ce mouvement et `quantity` le delta signé. Les agrégats `total_reserved`, `total_released` et `net_reserved` comptent les réservations et les restitutions comme auparavant. `event_count` inclut les corrections. La quantité restante d’une correction peut déclencher ou lever une alerte Stock.
 
+## Quarantaine des événements Stock
+
+Le batch Parquet et le flux Delta appliquent les mêmes contrôles de validité avant de produire Silver. Chaque événement invalide est référencé dans `quarantine/stock_events` par `topic`, `partition`, `offset`, `kafka_timestamp` et `rejection_reason`. La ligne indique le premier motif de rejet. Les coordonnées Kafka permettent de retrouver le contenu d’origine en Raw.
+
+| Contrôle | Motifs enregistrés |
+|---|---|
+| Message illisible ou structure incompatible | `invalid_payload` |
+| Identifiants absents ou invalides | `missing_event_id`, `missing_movement_key`, `invalid_product_id`, `invalid_warehouse_id` |
+| Type ou quantité incompatible avec le contrat Stock | `unsupported_event_type`, `invalid_remaining_quantity`, `invalid_stock_movement` |
+| Horodatage illisible ou plus de cinq minutes en avance sur Kafka | `invalid_timestamp`, `future_timestamp` |
+
+En streaming, le service de maintenance `spark-quarantine` lit les nouveaux fichiers de Raw Delta en traitement borné. Il conserve son propre checkpoint sous `checkpoints/quarantine`. La déduplication et le watermark de Silver gèrent les doublons et les retards. Un événement valide arrivé trop tard pour Silver en continu peut figurer en Silver lors d’un batch couvrant sa période.
+
 La Vue d’ensemble appelle `GET /v1/dashboard/summary`. L’API lit la version courante de Silver Delta et conserve le dernier mouvement par couple entrepôt-produit, en départageant les dates avec les coordonnées Kafka. Elle renvoie les alertes et `delta_version`. L’alerte utilise `STOCK_ALERT_THRESHOLD` et la condition `remaining_quantity <= seuil`. Le seuil par défaut est 5. Le profil de démonstration utilise 24.
 
 ## Trajet d’une réservation vérifiée
