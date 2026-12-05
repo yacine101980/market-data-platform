@@ -60,6 +60,7 @@ async function readJson(req) {
 const getRoutes = {
   '/health': stockService.health,
   '/stock': stockService.listStock,
+  '/v1/stock/availability': stockService.listAvailability,
   '/warehouses': stockService.listWarehouses,
   '/summary': stockService.getSummary
 };

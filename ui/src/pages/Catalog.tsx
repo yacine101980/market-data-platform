@@ -1,4 +1,15 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { readAvailability } from '../availability'
+
+type AttributeValue = string | number | boolean | null | AttributeValue[] | Record<string, unknown>
+type ProductAttributes = Record<string, AttributeValue>
+
+type AttributeDraft = {
+  id: number
+  name: string
+  value: string
+  kind: 'text' | 'number' | 'boolean' | 'json'
+}
 
 type Product = {
   product_id: number
@@ -6,6 +17,7 @@ type Product = {
   category: string
   price_cents: number
   status: string
+  attributes?: ProductAttributes | null
 }
 
 type ProductForm = {
@@ -49,6 +61,15 @@ const PRODUCTS_QUERY = `
       category
       price_cents
       status
+      attributes
+    }
+  }
+`
+
+const SEARCH_PRODUCTS_QUERY = `
+  query SearchProducts($search: String!) {
+    products(search: $search) {
+      product_id
     }
   }
 `
@@ -84,6 +105,7 @@ const MUTATIONS_QUERY = `
 async function graphql<T>(
   query: string,
   variables?: Record<string, unknown>,
+  signal?: AbortSignal,
 ): Promise<T> {
   const response = await fetch('/catalog-api/graphql', {
     method: 'POST',
@@ -91,6 +113,7 @@ async function graphql<T>(
       'Content-Type': 'application/json',
     },
     body: JSON.stringify({ query, variables }),
+    signal,
   })
 
   if (!response.ok) {
@@ -155,9 +178,62 @@ function formatPrice(cents: number): string {
   }).format(cents / 100)
 }
 
+function formatAttribute(value: AttributeValue): string {
+  if (typeof value === 'string') return value
+  if (typeof value === 'boolean') return value ? 'Oui' : 'Non'
+  return JSON.stringify(value)
+}
+
+function attributeDraft(id: number, name: string, value: AttributeValue): AttributeDraft {
+  if (typeof value === 'string') return { id, name, value, kind: 'text' }
+  if (typeof value === 'number') return { id, name, value: String(value), kind: 'number' }
+  if (typeof value === 'boolean') return { id, name, value: String(value), kind: 'boolean' }
+  return { id, name, value: JSON.stringify(value), kind: 'json' }
+}
+
+function readAttributes(rows: AttributeDraft[]): ProductAttributes {
+  const attributes = new Map<string, AttributeValue>()
+  for (const row of rows) {
+    const name = row.name.trim()
+    if (!name) throw new Error('Un nom est obligatoire pour chaque attribut')
+    if (attributes.has(name)) throw new Error(`L’attribut « ${name} » est en double`)
+
+    switch (row.kind) {
+      case 'number': {
+        const number = Number(row.value.trim().replace(',', '.'))
+        if (!row.value.trim() || !Number.isFinite(number)) {
+          throw new Error(`Saisis un nombre valide pour « ${name} »`)
+        }
+        attributes.set(name, number)
+        break
+      }
+      case 'boolean':
+        attributes.set(name, row.value === 'true')
+        break
+      case 'json':
+        try {
+          attributes.set(name, JSON.parse(row.value))
+        } catch {
+          throw new Error(`Saisis un JSON valide pour « ${name} »`)
+        }
+        break
+      default:
+        attributes.set(name, row.value)
+    }
+  }
+  return Object.fromEntries(attributes)
+}
+
 export default function Catalog() {
   const [products, setProducts] = useState<Product[]>([])
+  const [availability, setAvailability] = useState<Map<number, number> | null>(null)
+  const [stockRefresh, setStockRefresh] = useState(0)
   const [search, setSearch] = useState('')
+  const [indexedSearch, setIndexedSearch] = useState<{
+    term: string
+    products: Product[]
+    ids: Set<number> | null
+  } | null>(null)
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -165,6 +241,9 @@ export default function Catalog() {
 
   const [formMode, setFormMode] = useState<'create' | 'edit' | null>(null)
   const [form, setForm] = useState<ProductForm>(emptyForm)
+  const [attributeRows, setAttributeRows] = useState<AttributeDraft[]>([])
+  const [attributesDirty, setAttributesDirty] = useState(false)
+  const attributeId = useRef(0)
 
   // Récupération des produits MongoDB
   async function loadProducts() {
@@ -196,9 +275,52 @@ export default function Catalog() {
     void loadProducts()
   }, [])
 
+  useEffect(() => {
+    const controller = new AbortController()
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(6000)])
+    void readAvailability(signal).then(
+      (stock) => { if (!controller.signal.aborted) setAvailability(stock) },
+      () => { if (!controller.signal.aborted) setAvailability(null) },
+    )
+    return () => controller.abort()
+  }, [stockRefresh])
+
+  const searchTerm = search.trim()
+
+  useEffect(() => {
+    if (!searchTerm || loading || products.length === 0) return
+
+    const controller = new AbortController()
+    const timer = window.setTimeout(async () => {
+      try {
+        const data = await graphql<{ products: Array<Pick<Product, 'product_id'>> }>(
+          SEARCH_PRODUCTS_QUERY, { search: searchTerm }, controller.signal,
+        )
+        if (!controller.signal.aborted) {
+          setIndexedSearch({
+            term: searchTerm,
+            products,
+            ids: new Set(data.products.map((product) => product.product_id)),
+          })
+        }
+      } catch {
+        if (!controller.signal.aborted) {
+          setIndexedSearch({ term: searchTerm, products, ids: null })
+        }
+      }
+    }, 250)
+
+    return () => {
+      window.clearTimeout(timer)
+      controller.abort()
+    }
+  }, [searchTerm, products, loading])
+
   // Ouvrir le formulaire d'ajout
   function openCreate() {
     setForm(emptyForm)
+    setAttributeRows([])
+    setAttributesDirty(false)
     setFormMode('create')
     setError(null)
     setNotice(null)
@@ -213,6 +335,10 @@ export default function Catalog() {
       price: (product.price_cents / 100).toFixed(2),
       description: '',
     })
+    setAttributeRows(Object.entries(product.attributes ?? {}).map(
+      ([name, value]) => attributeDraft(++attributeId.current, name, value),
+    ))
+    setAttributesDirty(false)
 
     setFormMode('edit')
     setError(null)
@@ -229,6 +355,11 @@ export default function Catalog() {
       ...previous,
       [field]: value,
     }))
+  }
+
+  function updateAttribute(id: number, updates: Partial<Omit<AttributeDraft, 'id'>>) {
+    setAttributeRows((previous) => previous.map((row) => row.id === id ? { ...row, ...updates } : row))
+    setAttributesDirty(true)
   }
 
   // Ajouter ou modifier un produit
@@ -284,7 +415,7 @@ export default function Catalog() {
 
       if (formMode === 'create') {
         // L'ID est généré par le microservice Catalogue : ne pas l'envoyer.
-        const input: Record<string, string | number> = {
+        const input: Record<string, string | number | ProductAttributes> = {
           name: form.name.trim(),
           category: form.category.trim(),
           price_cents: priceCents,
@@ -293,6 +424,7 @@ export default function Catalog() {
         if (form.description.trim()) {
           input.description = form.description.trim()
         }
+        if (attributesDirty) input.attributes = readAttributes(attributeRows)
 
         const selection = await mutationSelection('createProduct')
 
@@ -305,7 +437,7 @@ export default function Catalog() {
 
         setNotice('Produit ajouté avec succès.')
       } else {
-        const input: Record<string, string | number> = {
+        const input: Record<string, string | number | ProductAttributes> = {
           product_id: productId,
           name: form.name.trim(),
           category: form.category.trim(),
@@ -316,6 +448,7 @@ export default function Catalog() {
         if (form.description.trim()) {
           input.description = form.description.trim()
         }
+        if (attributesDirty) input.attributes = readAttributes(attributeRows)
 
         const selection = await mutationSelection('updateProduct')
 
@@ -373,15 +506,17 @@ export default function Catalog() {
     }
   }
 
-  const filteredProducts = products.filter((product) => {
-    const term = search.trim().toLowerCase()
-
-    return (
-      product.name.toLowerCase().includes(term) ||
-      product.category.toLowerCase().includes(term) ||
-      String(product.product_id).includes(term)
-    )
-  })
+  const currentSearch = indexedSearch?.term === searchTerm && indexedSearch.products === products
+    ? indexedSearch
+    : null
+  const searchPending = Boolean(searchTerm && products.length > 0 && !currentSearch)
+  const lowerSearchTerm = searchTerm.toLowerCase()
+  const filteredProducts = products.filter((product) => (
+    currentSearch?.ids?.has(product.product_id) ||
+    product.name.toLowerCase().includes(lowerSearchTerm) ||
+    product.category.toLowerCase().includes(lowerSearchTerm) ||
+    String(product.product_id).includes(lowerSearchTerm)
+  ))
 
   const totalCategories = new Set(
     products.map((product) => product.category),
@@ -398,7 +533,10 @@ export default function Catalog() {
         <div className="catalog-actions">
           <button
             type="button"
-            onClick={() => void loadProducts()}
+            onClick={() => {
+              void loadProducts()
+              setStockRefresh((previous) => previous + 1)
+            }}
             disabled={loading || saving}
           >
             Actualiser
@@ -522,6 +660,63 @@ export default function Catalog() {
               </label>
             </div>
 
+            <fieldset className="catalog-attributes" disabled={saving}>
+              <legend>Attributs du produit</legend>
+              {attributeRows.map((row) => (
+                <div className="catalog-attribute-row" key={row.id}>
+                  <label>
+                    Nom de l’attribut
+                    <input value={row.name} onChange={(event) => updateAttribute(row.id, { name: event.target.value })} required />
+                  </label>
+                  <label>
+                    Type
+                    <select value={row.kind} onChange={(event) => {
+                      const kind = event.target.value as AttributeDraft['kind']
+                      updateAttribute(row.id, { kind, value: kind === 'boolean' ? 'false' : '' })
+                    }}>
+                      <option value="text">Texte</option>
+                      <option value="number">Nombre</option>
+                      <option value="boolean">Oui ou non</option>
+                      <option value="json">Liste ou objet JSON</option>
+                    </select>
+                  </label>
+                  <label>
+                    Valeur
+                    {row.kind === 'boolean' ? (
+                      <select value={row.value} onChange={(event) => updateAttribute(row.id, { value: event.target.value })}>
+                        <option value="false">Non</option>
+                        <option value="true">Oui</option>
+                      </select>
+                    ) : (
+                      <input
+                        value={row.value}
+                        inputMode={row.kind === 'number' ? 'decimal' : 'text'}
+                        onChange={(event) => updateAttribute(row.id, { value: event.target.value })}
+                      />
+                    )}
+                  </label>
+                  <button
+                    type="button"
+                    className="catalog-secondary"
+                    aria-label={`Retirer l’attribut ${row.name || 'sans nom'}`}
+                    onClick={() => {
+                      setAttributeRows((previous) => previous.filter((attribute) => attribute.id !== row.id))
+                      setAttributesDirty(true)
+                    }}
+                  >
+                    Retirer
+                  </button>
+                </div>
+              ))}
+              <button type="button" className="catalog-secondary" onClick={() => {
+                const id = ++attributeId.current
+                setAttributeRows((previous) => [...previous, attributeDraft(id, '', '')])
+                setAttributesDirty(true)
+              }}>
+                Ajouter un attribut
+              </button>
+            </fieldset>
+
             <div className="catalog-actions">
               <button type="submit" disabled={saving}>
                 {saving
@@ -551,10 +746,18 @@ export default function Catalog() {
         <input
           className="catalog-search"
           type="search"
-          placeholder="Rechercher un produit ou une catégorie..."
+          aria-label="Rechercher dans le catalogue"
+          placeholder="Nom, description, catégorie ou ID…"
           value={search}
-          onChange={(event) => setSearch(event.target.value)}
+          onChange={(event) => {
+            if (event.target.value.trim() !== searchTerm) setIndexedSearch(null)
+            setSearch(event.target.value)
+          }}
         />
+
+        {currentSearch?.ids === null && (
+          <p className="muted" role="status">Recherche par description indisponible.</p>
+        )}
 
         {loading ? (
           <p className="muted">Chargement des produits...</p>
@@ -567,6 +770,7 @@ export default function Catalog() {
                   <th>Produit</th>
                   <th>Catégorie</th>
                   <th>Prix</th>
+                  <th>Stock disponible</th>
                   <th>Statut</th>
                   <th>Actions</th>
                 </tr>
@@ -576,9 +780,25 @@ export default function Catalog() {
                 {filteredProducts.map((product) => (
                   <tr key={product.product_id}>
                     <td>{product.product_id}</td>
-                    <td>{product.name}</td>
+                    <td>
+                      {product.name}
+                      {product.attributes && Object.keys(product.attributes).length > 0 && (
+                        <details className="catalog-product-attributes">
+                          <summary>Attributs</summary>
+                          <dl>
+                            {Object.entries(product.attributes).map(([name, value]) => (
+                              <div key={name}>
+                                <dt>{name}</dt>
+                                <dd>{formatAttribute(value)}</dd>
+                              </div>
+                            ))}
+                          </dl>
+                        </details>
+                      )}
+                    </td>
                     <td>{product.category}</td>
                     <td>{formatPrice(product.price_cents)}</td>
+                    <td>{availability ? availability.get(product.product_id) ?? 'Non renseigné' : 'Indisponible'}</td>
 
                     <td>
                       <span className="status normal">
@@ -613,7 +833,9 @@ export default function Catalog() {
             </table>
 
             {filteredProducts.length === 0 && (
-              <p className="muted">Aucun produit trouvé.</p>
+              <p className="muted" role="status">
+                {searchPending ? 'Recherche en cours…' : 'Aucun produit trouvé.'}
+              </p>
             )}
           </div>
         )}

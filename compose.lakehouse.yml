@@ -4,18 +4,40 @@ services:
     image: docker.io/pgsty/silo:RELEASE.2026-11-12T00-00-00Z
     restart: unless-stopped
 
-    command: server /data --console-address ":9001"
+    command: ["server", "/data", "--console-address", ":9001"]
 
     environment:
       MINIO_ROOT_USER: ${MINIO_ROOT_USER:?Definir MINIO_ROOT_USER dans .env}
       MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?Definir MINIO_ROOT_PASSWORD dans .env}
 
     ports:
-      - "127.0.0.1:9000:9000"
-      - "127.0.0.1:9001:9001"
+      - "127.0.0.1:${SILO_API_PORT:-9000}:9000"
+      - "127.0.0.1:${SILO_CONSOLE_PORT:-9001}:9001"
 
     volumes:
       - minio_data:/data
+
+    healthcheck:
+      test: ["CMD", "silo", "healthcheck", "ready"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  lakehouse-init:
+    image: docker.io/pgsty/silo:RELEASE.2026-11-12T00-00-00Z
+    profiles: ["lakehouse-init"]
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        mcli --config-dir /tmp/market-mcli alias set market http://minio:9000 "$$MINIO_ROOT_USER" "$$MINIO_ROOT_PASSWORD"
+        mcli --config-dir /tmp/market-mcli mb --ignore-existing "market/$$LAKEHOUSE_BUCKET"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:?Definir MINIO_ROOT_USER dans .env}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?Definir MINIO_ROOT_PASSWORD dans .env}
+      LAKEHOUSE_BUCKET: ${LAKEHOUSE_BUCKET:-market-lakehouse}
+    depends_on:
+      minio:
+        condition: service_healthy
 
 volumes:
   minio_data:

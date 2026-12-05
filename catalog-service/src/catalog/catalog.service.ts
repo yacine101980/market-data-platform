@@ -7,6 +7,7 @@ import {
 } from '@nestjs/common';
 
 import { CatalogRepository } from './catalog.repository.js';
+import { validateProductAttributes } from './catalog.attributes.js';
 
 // Création : l'identifiant est facultatif
 export interface CreateProductInput {
@@ -15,6 +16,7 @@ export interface CreateProductInput {
   category: string;
   price_cents: number;
   description?: string | null;
+  attributes?: unknown;
 }
 
 // Modification : l'identifiant reste obligatoire
@@ -24,6 +26,7 @@ export interface UpdateProductInput {
   category?: string | null;
   price_cents?: number | null;
   description?: string | null;
+  attributes?: unknown;
 }
 
 @Injectable()
@@ -32,9 +35,16 @@ export class CatalogService {
     private readonly repository: CatalogRepository,
   ) {}
 
-  // 1. Afficher les produits actifs
-  async products() {
-    return this.repository.findAllActive();
+  // 1. Lister ou rechercher les produits actifs
+  async products(search?: string | null) {
+    const term = search?.trim();
+    if (!term) {
+      return this.repository.findAllActive();
+    }
+
+    // Traiter la ponctuation comme un séparateur, sans les opérateurs de $text.
+    const words = term.match(/[\p{L}\p{N}\p{M}]+/gu);
+    return words ? this.repository.searchActive(words.join(' ')) : [];
   }
 
   // 2. Rechercher un produit par identifiant
@@ -78,6 +88,10 @@ export class CatalogService {
       );
     }
 
+    const attributes = input.attributes === undefined
+      ? {}
+      : validateProductAttributes(input.attributes);
+
     try {
       // Génération automatique si aucun ID n'est fourni
       const product_id =
@@ -92,7 +106,7 @@ export class CatalogService {
         price_cents: input.price_cents,
         description: input.description ?? '',
         status: 'active',
-        attributes: {},
+        attributes,
       };
 
       // Enregistrement dans MongoDB
@@ -119,7 +133,7 @@ export class CatalogService {
   async updateProduct(input: UpdateProductInput) {
     this.validateId(input.product_id);
 
-    const updates: Record<string, string | number> = {};
+    const updates: Record<string, string | number | Record<string, unknown>> = {};
 
     // Modification du nom
     if (input.name !== undefined) {
@@ -168,6 +182,10 @@ export class CatalogService {
       }
 
       updates.description = input.description ?? '';
+    }
+
+    if (input.attributes !== undefined) {
+      updates.attributes = validateProductAttributes(input.attributes);
     }
 
     // Vérifier qu'au moins un champ est modifié

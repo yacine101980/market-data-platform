@@ -1,0 +1,49 @@
+# Dictionnaire Lakehouse Market
+
+Le flux Stock part de PostgreSQL, passe par l’Outbox et Kafka (`stock.events`), puis Spark écrit dans le bucket SILO `market-lakehouse`. Le batch produit quatre zones Parquet sous `runs/<exécution>/`. Le flux continu écrit trois tables Delta et leurs checkpoints sous `streams/<profil>/`. Le schéma Stock est défini dans `spark/jobs/market_common.py`.
+
+## Zones Stock
+
+| Zone et chemin relatif | Source et grain | Champs utiles et contrôles |
+|---|---|---|
+| **Raw** · `raw/stock_events` · Parquet et Delta | Une ligne par message Kafka, repérée par `(topic, partition, offset)`. | `topic` et `raw_json` en texte, `partition` en entier, `offset` en entier long, `kafka_timestamp` horodaté. Le message brut reste disponible pour diagnostiquer les doublons, les erreurs et les retards. |
+| **Bronze** · `bronze/stock_events` · Parquet batch | Raw décodé avec le schéma Stock, toujours au grain Kafka. | Ajoute `event_id`, `event_type`, `reservation_key`, `occurred_at` en texte et `product_id`, `warehouse_id`, `quantity`, `remaining_quantity` en entiers. Des champs peuvent être nuls après décodage. En continu, Spark décode le message lors du passage de Raw à Silver. |
+| **Silver** · `silver/stock_events` · Parquet et Delta | Bronze dans le batch. Raw Delta dans le flux continu. Clé métier `event_id`. | Ajoute `occurred_at_utc` sous forme d’horodatage. Delta conserve les coordonnées Kafka et les champs métier utiles, dont `reservation_key`. Il calcule le booléen `is_low_stock` et écarte `raw_json` ainsi que l’horodatage source en texte. |
+| **Gold** · `gold/stock_metrics` · Parquet et Delta | Silver. Grain batch `(product_id, warehouse_id)` et grain Delta `(window_start, window_end, product_id, warehouse_id)`. | `event_count`, `total_reserved`, `total_released` en entiers longs. Le batch ajoute `net_reserved`. Delta publie les fenêtres UTC clôturées, avec leurs deux bornes horodatées. |
+
+Le batch Silver retient les réservations et restitutions avec identifiant d’événement, clé de réservation, identifiants produit et entrepôt et quantité positive. Il déduplique par `event_id` sur le lot lu. Silver Delta exige en plus des clés texte non vides, des identifiants positifs, un stock restant non négatif et une date valide qui avance au maximum de cinq minutes sur l’heure Kafka. Le watermark est de 120 secondes par défaut et borne la période de déduplication et d’acceptation des retards. Une fenêtre Gold dure 60 secondes par défaut. Ces réglages se trouvent dans `STOCK_WATERMARK_SECONDS` et `STOCK_WINDOW_SECONDS`.
+
+La Vue d’ensemble appelle `GET /v1/dashboard/summary`. L’API lit la version courante de Silver Delta et conserve le dernier mouvement par couple entrepôt-produit, en départageant les dates avec les coordonnées Kafka. Elle renvoie les alertes et `delta_version`. L’alerte utilise `STOCK_ALERT_THRESHOLD` et la condition `remaining_quantity <= seuil`. Le seuil par défaut est 5. Le profil de démonstration utilise 24.
+
+## Trajet d’une réservation vérifiée
+
+Préfixe de test `streams/market-p2-69fc9f1a48f7`. Réservation `market-p4-96e458395e9e`, produit **101**, entrepôt **1**, mouvement de **2 unités**. Les lignes publiées de l’Outbox, les messages lus directement dans Kafka et les lignes Delta ont été rapprochés le 5 décembre 2026.
+
+| Mouvement | `event_id` lu dans l’Outbox, Kafka et Delta | Kafka `stock.events` | Résultat dans Silver et dans la Vue d’ensemble |
+|---|---|---|---|
+| Réservation | `53dcdc2a-081b-48bc-af55-dcb2cea8084e` | Partition 0, offset 7 | Silver **v7**, stock à **23**, `is_low_stock=true`. L’API a renvoyé cet identifiant et la Vue d’ensemble a affiché l’alerte lors du test du palier 4. |
+| Restitution | `18ab4fe8-f383-468f-93dc-399dd3405ab6` | Partition 0, offset 8 | Silver **v9**, stock à **25**, `is_low_stock=false`. Le test du palier 4 a confirmé la levée de l’alerte. |
+
+La relecture a retrouvé les deux messages en **Raw v7**, les états historiques dans Silver **v7** et **v9**, et confirmé que l’alerte de cette réservation est absente de la synthèse courante en **v14**. Gold agrège les événements par fenêtre et n’expose pas de `event_id` individuel. Voir le [journal de suivi](../SUIVI_MARKET.md) pour le test de la Vue d’ensemble et de la reprise Spark.
+
+## Ventes, clics et livraisons
+
+- **Ventes** · `sales/paid_orders` en Delta, alimenté lorsque `SALES_EVENTS_TOPIC` est renseigné. Le schéma conservé contient `event_id` en texte, `order_id` et `total_cents` en entiers, `paid_at_utc` horodaté et `currency` en texte (`EUR`). Spark contrôle le contrat `order.paid` v1. L’API Ventes ramène les rejeux à une commande par `order_id` et calcule les KPI en heure métier. Ce parcours est vérifié sur messages fictifs. L’activation dépend du producteur réel du membre B.
+- **Clics et livraisons** · Le traitement `market_activity.py` consomme le topic défini par `MARKET_ACTIVITY_TOPIC` et conserve les entrées en Delta dans `raw/activity_events`. Il publie les événements valides dans `silver/activity_events` avec le type, l’identifiant d’événement, le produit, la date UTC et les coordonnées Kafka. Le clic `catalog.product_viewed` porte un `visitor_ref` opaque au format UUID. La réception `delivery.received` porte un entrepôt et une quantité positive. Le doublon est écarté de Silver dans un watermark de deux minutes. Le scénario d’acceptation utilise des producteurs de démonstration. La page Logistique combine les capacités PostgreSQL et les alertes de stock du Lakehouse.
+
+## Conservation et accès
+
+Le dépôt ne fixe pas de politique métier de durée pour Kafka, les sorties Parquet, les tables Delta, les checkpoints et l’Outbox. La lecture des versions historiques a été démontrée dans le laboratoire. Avant livraison commune, l’équipe doit fixer les durées des Raw et des agrégats, la fenêtre d’historique Delta, ainsi que l’alignement de la rétention Kafka sur le délai de reprise et de rejeu. Toute règle de suppression doit tenir compte des versions Delta et des checkpoints encore nécessaires.
+
+Le schéma Stock de démonstration contient des identifiants métier et une clé de réservation. La version Ventes contient un identifiant de commande et un montant. Un rapprochement avec des systèmes clients peut rendre ces données identifiantes. Pour les flux réels, l’équipe doit confirmer la liste des champs autorisés, la minimisation, l’accès par service et le traitement des demandes de suppression. Les lecteurs applicatifs peuvent recevoir des identifiants S3 dédiés en lecture seule. La politique de droits effective reste à vérifier avec l’équipe.
+
+Politique proposée pour la recette commune. Adapter les volumes et la durée à la fenêtre contractuelle de rejeu avant toute activation.
+
+| Donnée | Durée proposée | Condition de mise en œuvre |
+|---|---|---|
+| Topics de test et Raw | 7 jours après la recette | Les preuves utiles sont exportées. Pour le flux réel, Kafka doit couvrir le retard maximal et la reprise Spark. |
+| Historique des tables Delta | 14 jours en recette | Conserver les fichiers et le journal nécessaires à la lecture des versions et aux reprises de checkpoint. |
+| Agrégats Gold et rapports | 90 jours en recette | Vérifier les droits de lecture et les champs retenus. |
+| Outbox publiée | 30 jours en recette | Exclure les événements en attente. Vérifier la réconciliation et la capacité de rejeu avant toute suppression. |
+
+Silver Activité expose uniquement les champs du contrat. Aucun élément de contact n’est nécessaire au scénario. Avec des clients réels, l’identité doit être remplacée en amont par un identifiant opaque et les producteurs doivent refuser les champs de contact avant l’écriture Raw. L’activation de cette politique et la vérification des accès restent des décisions d’exploitation.

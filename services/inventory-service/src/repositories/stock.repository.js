@@ -53,6 +53,19 @@ async function getStock() {
   return result.rows;
 }
 
+async function getAvailability() {
+  const result = await pool.query(`
+    SELECT product_id, SUM(quantity) AS available_units
+    FROM inventory.stock
+    GROUP BY product_id
+    ORDER BY product_id
+  `);
+  return result.rows.map(({ product_id, available_units }) => ({
+    product_id,
+    available_units: Number(available_units),
+  }));
+}
+
 // Lire les entrepôts
 async function getWarehouses() {
   const result = await pool.query(`
@@ -296,6 +309,7 @@ async function releaseStock(reservationKey) {
 
 module.exports = {
   getStock,
+  getAvailability,
   getWarehouses,
   getSummary,
   checkDatabase,

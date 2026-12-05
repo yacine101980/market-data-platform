@@ -12,6 +12,7 @@ import { AppService } from './app.service.js';
 import { CatalogResolver } from './catalog/catalog.resolver.js';
 import { CatalogService } from './catalog/catalog.service.js';
 import { CatalogRepository } from './catalog/catalog.repository.js';
+import { ProductAttributesScalar } from './catalog/catalog.attributes.js';
 
 @Module({
   imports: [
@@ -34,6 +35,7 @@ import { CatalogRepository } from './catalog/catalog.repository.js';
     GraphQLModule.forRoot<ApolloDriverConfig>({
       driver: ApolloDriver,
       typePaths: ['./src/**/*.graphql'],
+      resolvers: { ProductAttributes: ProductAttributesScalar },
       graphiql: true,
       introspection: true,
     }),
