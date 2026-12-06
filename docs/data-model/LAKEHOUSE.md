@@ -43,10 +43,10 @@ La relecture a retrouvé les deux messages en **Raw v7**, les états historiques
 
 ## Ventes, clics et livraisons
 
-- **Ventes** · `sales/paid_orders` en Delta, alimenté lorsque `SALES_EVENTS_TOPIC` est renseigné. Le schéma conservé contient `event_id` en texte, `order_id` et `total_cents` en entiers, `paid_at_utc` horodaté et `currency` en texte (`EUR`). Spark contrôle le contrat `order.paid` v1. L’API Ventes ramène les rejeux à une commande par `order_id` et calcule les KPI en heure métier. Ce parcours est vérifié sur messages fictifs. L’activation dépend du producteur réel du membre B.
-- **Clics et livraisons** · Le traitement borné `market_activity.py` consomme le topic défini par `MARKET_ACTIVITY_TOPIC` et conserve les entrées en Delta dans `raw/activity_events`. Il publie les événements valides dans `silver/activity_events` avec le type, l’identifiant d’événement, le produit, la date UTC et les coordonnées Kafka. Le clic `catalog.product_viewed` porte un `visitor_ref` opaque au format UUID. La réception `delivery.received` porte un entrepôt et une quantité positive. Silver traite les doublons et les retards avec un watermark de deux minutes. Le scénario d’acceptation utilise des producteurs de démonstration. La page Logistique combine les capacités PostgreSQL et les alertes de stock du Lakehouse.
+- **Ventes** · `sales/paid_orders` en Delta, alimenté lorsque `SALES_EVENTS_TOPIC` est renseigné. Le schéma conservé contient `event_id` en texte, `order_id` et `total_cents` en entiers, `paid_at_utc` horodaté et `currency` en texte (`EUR`). Spark contrôle le contrat `order.paid` v1. L’API Ventes ramène les rejeux à une commande par `order_id` et calcule les KPI en heure métier. La recette intégrée vérifie ce parcours avec l’Outbox de Commandes et des règlements fictifs confirmés par un opérateur.
+- **Clics et livraisons** · Le traitement borné `market_activity.py` consomme le topic défini par `MARKET_ACTIVITY_TOPIC`. Avant l’écriture dans `raw/activity_events`, Spark reconstruit `raw_json` à partir de `schema_version`, `event_id`, `event_type`, `occurred_at`, `product_id`, `warehouse_id`, `quantity` et d’un marqueur de validité `visitor_ref`. Pour le clic, un UUID visiteur valide devient une valeur constante partagée par tous les clics. Une valeur invalide devient un marqueur de rejet. Les champs libres, les identifiants visiteur d’origine et les contenus illisibles sont écartés. Les événements conformes passent en Silver, où `visitor_ref` est nul et la colonne est conservée pour la compatibilité des tables. Le watermark de deux minutes borne la déduplication et la gestion du retard. La page Logistique combine les capacités PostgreSQL et les alertes du Lakehouse.
 
-La table Delta `quarantine/activity_events` contient le premier motif de rejet et les coordonnées Kafka qui permettent de retrouver le message en Raw. Elle conserve cinq colonnes de diagnostic, avec le même format que la quarantaine Stock. Le checkpoint `checkpoints/activity-quarantine` permet de reprendre le traitement sans recopier les rejets déjà traités.
+La table Delta `quarantine/activity_events` conserve le premier motif de rejet et les coordonnées Kafka. En Raw, les coordonnées retrouvent les champs autorisés ou une charge nulle pour les messages mal formés. Les checkpoints `activity-raw`, `activity-silver` et `activity-quarantine` permettent une reprise sans recopier les lignes traitées.
 
 | Contrôle d’activité | Motifs enregistrés |
 |---|---|
@@ -57,20 +57,19 @@ La table Delta `quarantine/activity_events` contient le premier motif de rejet e
 
 ## Conservation et accès
 
-Le dépôt ne fixe pas de politique métier de durée pour Kafka, les sorties Parquet, les tables Delta, les checkpoints et l’Outbox. La lecture des versions historiques a été démontrée dans le laboratoire. Avant livraison commune, l’équipe doit fixer les durées des Raw et des agrégats, la fenêtre d’historique Delta, ainsi que l’alignement de la rétention Kafka sur le délai de reprise et de rejeu. Toute règle de suppression doit tenir compte des versions Delta et des checkpoints encore nécessaires.
+La recette de confidentialité couvre les nouvelles écritures du flux Activité. Utiliser des UUID d’événement générés indépendamment de l’identité du client. L’inventaire d’exploitation doit inclure les anciens préfixes et versions Delta créés avant ces contrôles. Le préfixe de recette doit rester réservé aux sources fictives. Stock et Ventes conservent des références métier et des mesures. Un rapprochement avec les bases clients peut rendre certaines lignes identifiantes. Valider les champs et les accès des producteurs avant d’utiliser des sources réelles.
 
-Le schéma Stock de démonstration contient des identifiants métier et une clé de réservation. La version Ventes contient un identifiant de commande et un montant. Un rapprochement avec des systèmes clients peut rendre ces données identifiantes. Pour les flux réels, l’équipe doit confirmer la liste des champs autorisés, la minimisation, l’accès par service et le traitement des demandes de suppression.
+Valeurs de départ proposées pour la recette commune. Leur approbation et leur mise en œuvre sur les sources réelles relèvent de l’équipe.
 
-Politique proposée pour la recette commune. Adapter les volumes et la durée à la fenêtre contractuelle de rejeu avant toute activation.
-
-| Donnée | Durée proposée | Condition de mise en œuvre |
+| Donnée | Durée proposée | Contrôle d’exploitation |
 |---|---|---|
-| Topics de test et Raw | 7 jours après la recette | Les preuves utiles sont exportées. Pour le flux réel, Kafka doit couvrir le retard maximal et la reprise Spark. |
-| Historique des tables Delta | 14 jours en recette | Conserver les fichiers et le journal nécessaires à la lecture des versions et aux reprises de checkpoint. |
-| Agrégats Gold et rapports | 90 jours en recette | Vérifier les droits de lecture et les champs retenus. |
-| Outbox publiée | 30 jours en recette | Exclure les événements en attente. Vérifier la réconciliation et la capacité de rejeu avant toute suppression. |
+| Topics et Raw de test | 7 jours après la recette | Exporter les preuves. Vérifier la rétention effective du topic et les premiers offsets encore disponibles. Kafka et Raw doivent couvrir l’interruption maximale, le rattrapage et le rejeu requis. |
+| Historique des tables Delta | 14 jours en recette | Vérifier les propriétés de rétention des journaux **et** des fichiers avant d’annoncer la fenêtre. Relire une version de recette et valider la reprise avec le même checkpoint. |
+| Agrégats Gold et rapports | 90 jours en recette | Réviser les droits, les champs et les volumes. Inventorier les sorties batch avec le seuil de revue correspondant. |
+| Outbox publiée | 30 jours en recette | Vérifier la livraison et la réconciliation. Conserver les lignes en attente, en erreur ou nécessaires à un rejeu. |
+| Checkpoints actifs | Toute la durée de vie du lecteur | Garder les offsets et l’état nécessaires. Prévoir une bascule explicite avec vérification avant toute intervention sur un checkpoint. |
 
-Silver Activité expose uniquement les champs du contrat. La quarantaine préserve les coordonnées Kafka et le motif. Avec des clients réels, l’identité doit être remplacée en amont par un identifiant opaque et les producteurs doivent refuser les champs de contact avant l’écriture Raw. Pour la livraison commune, réserver la lecture de Raw au rôle chargé du diagnostic et séparer l’accès aux agrégats de celui aux messages d’origine. L’activation de cette politique et la vérification des accès restent des décisions d’exploitation.
+Le rapport de rétention sert à préparer la décision. Les durées de ce tableau restent des objectifs tant que la configuration effective et les preuves de reprise ne sont pas signées. Restreindre Raw au diagnostic et garder Analytics en lecture seule sur les tables qui lui sont nécessaires. Pour les données présentes avant cette révision, relever le propriétaire et les lecteurs des anciens préfixes, puis convenir avec l’équipe du traitement des versions historiques et des files sources. La recette ne déclenche aucune suppression et ne change aucun droit du bucket actif.
 
 ### Compte de lecture Analytics
 

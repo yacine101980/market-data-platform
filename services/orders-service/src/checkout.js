@@ -5,6 +5,7 @@ const { error, positiveInt } = require('../shared/http');
 const { transaction } = require('../shared/pool');
 const { traceHeaders } = require('../shared/telemetry');
 const { circuit } = require('./circuit');
+const { draftId, attachDraft } = require('./drafts');
 
 const inventory = process.env.INVENTORY_URL || 'http://inventory-service:3000';
 const payments = process.env.PAYMENTS_URL || 'http://payments-service:3000';
@@ -44,6 +45,7 @@ function parseOrder(body) {
       customer_id: positiveInt(body.customer_id, 'customer_id'),
       warehouse_id: positiveInt(body.warehouse_id, 'warehouse_id'),
       items,
+      ...(body.draft_id === undefined ? {} : { draft_id: draftId(body.draft_id) }),
     },
   };
 }
@@ -82,6 +84,7 @@ async function createOrder(pool, body, operator) {
       const id = rows[0].id;
       await db.query('INSERT INTO orders.checkout (order_id, request_key, request, operator_id) VALUES ($1, $2, $3, $4)',
         [id, key, request, operator]);
+      if (request.draft_id) await attachDraft(db, request.draft_id, operator, id);
       for (const item of items) {
         await db.query('INSERT INTO orders.order_items (order_id, product_id, quantity, unit_price_cents) VALUES ($1, $2, $3, $4)',
           [id, item.product_id, item.quantity, item.unit_price_cents]);
@@ -216,10 +219,15 @@ async function health(pool) {
 }
 
 async function recentAlerts(pool) {
-  const { rows } = await pool.query(`SELECT order_id, closed_reason AS type, closed_at AS occurred_at
+  const { rows } = await pool.query(`SELECT order_id, NULL::uuid AS cart_ref, closed_reason AS type, closed_at AS occurred_at
     FROM orders.checkout WHERE stage = 'DONE' AND closed_reason IS NOT NULL AND closed_at >= now() - interval '1 hour'
-    ORDER BY closed_at DESC, order_id DESC LIMIT 25`);
-  return rows;
+    UNION ALL
+    SELECT NULL, draft_id, 'cart_abandoned', abandoned_at FROM orders.checkout_drafts
+    WHERE abandoned_at >= now() - interval '1 hour'
+    ORDER BY occurred_at DESC, order_id DESC NULLS LAST, cart_ref LIMIT 25`);
+  return rows.map(({ order_id, cart_ref, type, occurred_at }) => ({
+    ...(cart_ref ? { cart_ref } : { order_id }), type, occurred_at,
+  }));
 }
 
 module.exports = { createOrder, choosePayment, advanceCheckout, ordersView, health, recentAlerts };

@@ -83,22 +83,49 @@ def checkout_closure(base, credentials, expiry):
     finalize(refused, 'REJECTED', 'PAYMENT_FAILED')
     assert stock(admin, 101) == original_stock
 
-    abandoned = admin.request(order_path, new_order(101), 202)['id']
+    guest, analyst, cashier = (Client(base) for _ in range(3))
+    analyst.request('/session/login', credentials['analyst'])
+    cashier.request('/session/login', credentials['cashier'])
+    cart = str(uuid4())
+    converted_cart = str(uuid4())
+    heartbeat = f'/orders-api/v1/order-drafts/{cart}/heartbeat'
+    guest.request(heartbeat, {}, 401)
+    analyst.request(heartbeat, {}, 403)
+    count_before_cart = counts()
+    admin.request(heartbeat, {})
+    cashier.request(heartbeat, {}, 409)
+    assert counts() == count_before_cart and stock(admin, 101) == original_stock
+
+    prepared = new_order(101) | {'draft_id': converted_cart}
+    admin.request(f'/orders-api/v1/order-drafts/{converted_cart}/heartbeat', {})
+    cashier.request(order_path, prepared, 409)
+    assert counts() == count_before_cart
+    abandoned = admin.request(order_path, prepared, 202)['id']
     phase(abandoned, 'stage', 'AWAITING_PAYMENT')
     assert stock(admin, 101) == original_stock - 1
     assert phase(abandoned, 'status', 'CANCELLED', expiry + 25)['closed_reason'] == 'reservation_expired'
     admin.request(f'{order_path}/{abandoned}/payment', {'decision': 'APPROVED'}, 409)
     admin.request(f'/payments-api/v1/payments/{abandoned}', expected=404)
     assert stock(admin, 101) == original_stock
+    wait_for(lambda: any(a.get('cart_ref') == cart for a in alerts()), 'cart abandoned before order', expiry + 25)
+    admin.request(heartbeat, {}, 409)
+    admin.request(order_path, new_order(101) | {'draft_id': cart}, 409)
+    assert admin.request(order_path, prepared, 202)['id'] == abandoned
+    assert counts() == count_before_cart + 1 and stock(admin, 101) == original_stock
     alert_rows = alerts()
-    assert sum(a['order_id'] == refused and a['type'] == 'payment_failed' for a in alert_rows) == 1
-    assert sum(a['order_id'] == abandoned and a['type'] == 'reservation_expired' for a in alert_rows) == 1
-    assert all(set(a) == {'order_id', 'type', 'occurred_at'} for a in alert_rows)
+    assert sum(a.get('order_id') == refused and a['type'] == 'payment_failed' for a in alert_rows) == 1
+    assert sum(a.get('order_id') == abandoned and a['type'] == 'reservation_expired' for a in alert_rows) == 1
+    assert sum(a.get('cart_ref') == cart and a['type'] == 'cart_abandoned' for a in alert_rows) == 1
+    assert not any(a.get('cart_ref') == converted_cart for a in alert_rows)
+    assert all(set(a) == {'type', 'occurred_at', 'cart_ref' if a['type'] == 'cart_abandoned' else 'order_id'}
+               for a in alert_rows)
     assert admin.request(sales_path)['revenue_cents'] == sales['revenue_cents']
     return {'paid_order': paid, 'archived_product': product, 'historical_price_cents': price,
             'archived_product_rejected_without_order_or_stock_movement': True,
             'refused_order': refused, 'expired_reservation': abandoned, 'stock_restored': True,
-            'one_alert_per_outcome': True, 'checkout_alerts_minimal': True, 'peak': sales['order_peak']}
+            'one_alert_per_outcome': True, 'checkout_alerts_minimal': True, 'peak': sales['order_peak'],
+            'abandoned_before_order': cart, 'draft_protected_by_role_and_operator': True,
+            'converted_draft_replay_safe': True}
 
 
 def quotas(base, credentials):

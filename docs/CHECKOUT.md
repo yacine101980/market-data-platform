@@ -14,7 +14,7 @@ La commande tient sur une ligne sous PowerShell, Bash et Zsh.
 docker compose --env-file .env -p market-checkout --profile streaming -f docker-compose.yml -f compose.microservices.yml -f compose.streaming.yml -f compose.outbox.yml -f compose.lakehouse.yml -f compose.spark.yml -f compose.analytics.yml -f compose.checkout.yml up -d --build gateway spark-stream orders-outbox-worker inventory-outbox-worker
 ```
 
-Une base neuve exécute `032_market_checkout.sql` et `033_checkout_alerts.sql` automatiquement. Pour une base existante déjà migrée pour le Lot A, démarrer `postgres` avec le même projet et les mêmes fichiers Compose, puis exécuter ces migrations dans cet ordre. Elles sont rejouables et conservent les données existantes.
+Une base neuve exécute les migrations `032_market_checkout.sql`, `033_checkout_alerts.sql` et `034_checkout_drafts.sql` automatiquement. Pour une base existante déjà migrée pour le Lot A, démarrer `postgres` avec le même projet et les mêmes fichiers Compose, puis exécuter ces migrations dans cet ordre. Elles sont rejouables et conservent les données existantes.
 
 PowerShell
 
@@ -23,13 +23,16 @@ Get-Content -Raw database/postgres/init/032_market_checkout.sql | docker compose
 if ($LASTEXITCODE -ne 0) { throw 'Échec de la migration 032.' }
 Get-Content -Raw database/postgres/init/033_checkout_alerts.sql | docker compose --env-file .env -p market-checkout -f docker-compose.yml exec -T postgres psql -U postgres -d market_db -v ON_ERROR_STOP=1
 if ($LASTEXITCODE -ne 0) { throw 'Échec de la migration 033.' }
+Get-Content -Raw database/postgres/init/034_checkout_drafts.sql | docker compose --env-file .env -p market-checkout -f docker-compose.yml exec -T postgres psql -U postgres -d market_db -v ON_ERROR_STOP=1
+if ($LASTEXITCODE -ne 0) { throw 'Échec de la migration 034.' }
 ```
 
 Bash ou Zsh
 
 ```sh
 docker compose --env-file .env -p market-checkout -f docker-compose.yml exec -T postgres psql -U postgres -d market_db -v ON_ERROR_STOP=1 < database/postgres/init/032_market_checkout.sql &&
-  docker compose --env-file .env -p market-checkout -f docker-compose.yml exec -T postgres psql -U postgres -d market_db -v ON_ERROR_STOP=1 < database/postgres/init/033_checkout_alerts.sql
+  docker compose --env-file .env -p market-checkout -f docker-compose.yml exec -T postgres psql -U postgres -d market_db -v ON_ERROR_STOP=1 < database/postgres/init/033_checkout_alerts.sql &&
+  docker compose --env-file .env -p market-checkout -f docker-compose.yml exec -T postgres psql -U postgres -d market_db -v ON_ERROR_STOP=1 < database/postgres/init/034_checkout_drafts.sql
 ```
 
 Sur un hôte à mémoire limitée, les variables `SPARK_STREAM_DRIVER_MEMORY=512m` et `SPARK_STREAM_THREADS=1` permettent de réduire les ressources du pilote. Lorsque le calcul Gold n’est pas requis pour une répétition ciblée, `STOCK_WINDOW_METRICS_ENABLED=false` laisse les flux Raw Stock, Silver Stock et Ventes actifs. `MARKET_KAFKA_HEAP_OPTS` et `MARKET_GRAFANA_MEMORY` règlent aussi la consommation de leurs conteneurs. Prévoir davantage de mémoire pour faire tourner également Gold et les autres projets Docker.
@@ -62,11 +65,11 @@ Le [contrat OpenAPI de la recette](contracts/checkout-v1.openapi.yml) décrit la
 
 ## Vérifier les alertes métier et les quotas
 
-La Vue d’ensemble liste les refus de paiement compensés et les réservations expirées de la dernière heure, avec l’identifiant de commande et l’heure de compensation. À l’expiration, une commande en attente de règlement passe en compensation et le stock est restitué. Le signal porte sur une réservation impayée. Un panier de navigation avant création de commande relève d’une instrumentation distincte.
+La Vue d’ensemble liste les refus de paiement compensés et les réservations expirées de la dernière heure, avec l’identifiant de commande et l’heure de compensation. À l’expiration, une commande en attente de règlement passe en compensation et le stock est restitué. La Vue d’ensemble affiche aussi **Panier abandonné** pour les paniers de saisie auxquels un opérateur a ajouté un article puis quitté le formulaire sans envoyer de commande. Le signal est déclenché après l’arrêt des battements du formulaire. Il ne crée ni commande ni réservation. Le brouillon conserve une référence aléatoire et un opérateur interne pendant la saisie. À la conversion ou à l’expiration, il efface le lien avec l’opérateur. Les articles et le client restent dans le formulaire jusqu’à la création de commande.
 
-Le délai de réservation est réglé par `CHECKOUT_RESERVATION_TTL_SECONDS`, à 1 800 secondes par défaut. Le pic porte sur les commandes payées uniques de la fenêtre UTC courante, lues dans Delta. Les réglages initiaux sont `SALES_PEAK_WINDOW_MINUTES=5` et `SALES_PEAK_THRESHOLD=10`. Ces valeurs et le libellé de la réservation expirée font partie de la revue métier.
+Le délai d’abandon `CHECKOUT_DRAFT_TTL_SECONDS` est de 900 secondes par défaut. Le délai de réservation est réglé par `CHECKOUT_RESERVATION_TTL_SECONDS`, à 1 800 secondes par défaut. Le pic porte sur les commandes payées uniques de la fenêtre UTC courante, lues dans Delta. Les réglages initiaux sont `SALES_PEAK_WINDOW_MINUTES=5` et `SALES_PEAK_THRESHOLD=10`. Ces valeurs et le libellé de la réservation expirée font partie de la revue métier.
 
-Dans un laboratoire dédié, appliquer `CHECKOUT_RESERVATION_TTL_SECONDS=35`, `SALES_PEAK_WINDOW_MINUTES=15` et `SALES_PEAK_THRESHOLD=1`. Fournir un compte `admin` de test dans le même JSON local que les comptes `cashier` et `analyst`. Le premier test crée et archive son propre article fictif. Le test de quotas utilise une Gateway de recette fraîchement redémarrée, au repos pendant le contrôle.
+Dans un laboratoire dédié, appliquer `CHECKOUT_RESERVATION_TTL_SECONDS=35`, `CHECKOUT_DRAFT_TTL_SECONDS=12`, `SALES_PEAK_WINDOW_MINUTES=15` et `SALES_PEAK_THRESHOLD=1`. Fournir un compte `admin` de test dans le même JSON local que les comptes `cashier` et `analyst`. Le premier test crée et archive son propre article fictif. Le test de quotas utilise une Gateway de recette fraîchement redémarrée, au repos pendant le contrôle.
 
 ```text
 python scripts/smoke_closure.py --credentials /chemin/prive/accounts.json --expiry 35
@@ -93,7 +96,8 @@ Pour une première trace, se connecter via la passerelle et ouvrir une commande.
 4. Créer une seconde commande. Cliquer sur **Refuser le paiement** après la réservation. Attendre **Paiement refusé** et vérifier la restitution dans Logistique. Le chiffre d’affaires conserve la valeur de l’étape 3.
 5. Ouvrir Observabilité. Relever les états de Paiement, Spark et Delta, ainsi que l’Outbox de Commandes. Dans un laboratoire isolé, arrêter puis redémarrer Paiement avec les sous-commandes Compose `stop payments-service` et `start payments-service`. Vérifier l’état indisponible, puis le retour à l’état opérationnel. Une décision déjà enregistrée dans la Saga reprend après le redémarrage.
 6. Vérifier avec le compte Analyste que Commandes et Catalogue sont consultables et qu’Observabilité répond. La création d’une commande et la modification du Catalogue restent réservées aux rôles autorisés.
-7. Avec la supervision activée, arrêter Stock dans le laboratoire. Créer une commande fictive et attendre plusieurs échecs de réservation. Vérifier l’alerte Grafana et la pause du circuit Stock. Redémarrer Stock, attendre la reprise de la réservation, puis refuser le règlement pour remettre le stock à sa quantité initiale.
+7. Dans Commandes, sélectionner un article puis ouvrir Vue d’ensemble sans cliquer sur la création. Attendre **Panier abandonné**. Relever que la quantité en stock et le nombre de commandes sont identiques.
+8. Avec la supervision activée, arrêter Stock dans le laboratoire. Créer une commande fictive et attendre plusieurs échecs de réservation. Vérifier l’alerte Grafana et la pause du circuit Stock. Redémarrer Stock, attendre la reprise de la réservation, puis refuser le règlement pour remettre le stock à sa quantité initiale.
 
 Le script `scripts/smoke_checkout.py` vérifie également le rejeu concurrent de la création, le rejeu de la décision, la compensation en cas de stock insuffisant sur un deuxième article et les KPI issus de Delta. Sur un environnement dédié déjà démarré, lui fournir un JSON local avec deux entrées `cashier` et `analyst`, chacune contenant `email` et `password`. Le script laisse une commande fictive payée et une unité en moins en Stock. Réserver son usage aux données de recette.
 

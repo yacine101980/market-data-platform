@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { marketApi, MarketApiError } from '../marketApi'
 
@@ -17,6 +17,10 @@ const statuses: Record<string, string> = {
   COMPENSATING: 'Restitution du stock', PREPARING: 'En préparation', SHIPPED: 'Expédiée', DELIVERED: 'Livrée',
 }
 
+function heartbeat(id: string, signal?: AbortSignal) {
+  return marketApi<{ refresh_after_seconds: number }>(`/orders-api/v1/order-drafts/${id}/heartbeat`, { body: {}, signal })
+}
+
 export default function Orders({ canWrite }: { canWrite: boolean }) {
   const [orders, setOrders] = useState<Order[]>([])
   const [clients, setClients] = useState<Client[]>([])
@@ -27,7 +31,9 @@ export default function Orders({ canWrite }: { canWrite: boolean }) {
   const [warehouse, setWarehouse] = useState(0)
   const [selected, setSelected] = useState<number | null>(null)
   const [payment, setPayment] = useState<Payment | null>(null)
-  const [requestKey, setRequestKey] = useState<string | null>(null)
+  const [attempt, setAttempt] = useState<{ key: string; draftId: string } | null>(null)
+  const draft = useRef<string | null>(null)
+  const hasItems = items.some(({ product_id, quantity }) => product_id > 0 && quantity > 0)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [pollError, setPollError] = useState('')
@@ -84,29 +90,62 @@ export default function Orders({ canWrite }: { canWrite: boolean }) {
     return () => controller.abort()
   }, [canWrite, selected, currentStatus])
 
+  useEffect(() => {
+    if (!hasItems || !canWrite) {
+      draft.current = null
+      return
+    }
+    const controller = new AbortController()
+    let timer: number | undefined
+    async function refresh() {
+      const id = draft.current ??= crypto.randomUUID()
+      let delay = 3000
+      try {
+        const result = await heartbeat(id, controller.signal)
+        delay = result.refresh_after_seconds * 1000
+      } catch (issue) {
+        if (issue instanceof MarketApiError && issue.status === 409) delay = 15000
+      }
+      if (!controller.signal.aborted) timer = window.setTimeout(refresh, delay)
+    }
+    void refresh()
+    return () => { controller.abort(); window.clearTimeout(timer) }
+  }, [hasItems, canWrite])
+
   function changeItem(index: number, update: Partial<Item>) {
     setItems((current) => current.map((item, position) => position === index ? { ...item, ...update } : item))
-    setRequestKey(null)
+    setAttempt(null)
   }
 
   async function create(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    const key = requestKey ?? crypto.randomUUID()
-    setRequestKey(key)
     setBusy(true)
     setError('')
     try {
+      let submission = attempt
+      if (!submission) {
+        let id = draft.current ??= crypto.randomUUID()
+        try {
+          await heartbeat(id)
+        } catch (issue) {
+          if (!(issue instanceof MarketApiError && issue.status === 409)) throw issue
+          id = draft.current = crypto.randomUUID()
+          await heartbeat(id)
+        }
+        submission = { key: crypto.randomUUID(), draftId: id }
+        setAttempt(submission)
+      }
       const created = await marketApi<Order>('/orders-api/v1/orders', {
-        body: { idempotency_key: key, customer_id: customer, warehouse_id: warehouse, items },
+        body: { idempotency_key: submission.key, draft_id: submission.draftId, customer_id: customer, warehouse_id: warehouse, items },
       })
       applyOrder(created)
       setSelected(created.id)
       setPayment(null)
-      setRequestKey(null)
+      setAttempt(null)
       setItems([{ product_id: 0, quantity: 1 }])
     } catch (issue) {
       setError(issue instanceof Error ? issue.message : 'Création indisponible.')
-      if (issue instanceof MarketApiError && issue.status < 500) setRequestKey(null)
+      if (issue instanceof MarketApiError && issue.status < 500) setAttempt(null)
     } finally {
       setBusy(false)
     }
@@ -132,25 +171,25 @@ export default function Orders({ canWrite }: { canWrite: boolean }) {
       <h2>Nouvelle commande</h2>
       <form className="market-form" onSubmit={create}>
         <div className="market-fields">
-          <label><span id="order-customer-label">Client</span><select aria-labelledby="order-customer-label" value={customer || ''} onChange={(event) => { setCustomer(Number(event.target.value)); setRequestKey(null) }} required>
+          <label><span id="order-customer-label">Client</span><select disabled={busy} aria-labelledby="order-customer-label" value={customer || ''} onChange={(event) => { setCustomer(Number(event.target.value)); setAttempt(null) }} required>
             <option value="">Sélectionner un client</option>
             {clients.map((client) => <option key={client.id} value={client.id}>{client.name}</option>)}
           </select></label>
-          <label><span id="order-warehouse-label">Entrepôt</span><select aria-labelledby="order-warehouse-label" value={warehouse || ''} onChange={(event) => { setWarehouse(Number(event.target.value)); setRequestKey(null) }} required>
+          <label><span id="order-warehouse-label">Entrepôt</span><select disabled={busy} aria-labelledby="order-warehouse-label" value={warehouse || ''} onChange={(event) => { setWarehouse(Number(event.target.value)); setAttempt(null) }} required>
             <option value="">Sélectionner un entrepôt</option>
             {warehouses.map((facility) => <option key={facility.id} value={facility.id}>{facility.name}</option>)}
           </select></label>
         </div>
         {items.map((item, index) => <div className="market-fields" key={index}>
-          <label><span id={`order-item-label-${index}`}>Article {index + 1}</span><select aria-labelledby={`order-item-label-${index}`} value={item.product_id || ''} onChange={(event) => changeItem(index, { product_id: Number(event.target.value) })} required>
+          <label><span id={`order-item-label-${index}`}>Article {index + 1}</span><select disabled={busy} aria-labelledby={`order-item-label-${index}`} value={item.product_id || ''} onChange={(event) => changeItem(index, { product_id: Number(event.target.value) })} required>
             <option value="">Sélectionner un article</option>
             {products.map((product) => <option key={product.product_id} value={product.product_id}>{product.name} · {euros.format(product.price_cents / 100)}</option>)}
           </select></label>
-          <label><span id={`order-quantity-label-${index}`}>Quantité</span><input aria-labelledby={`order-quantity-label-${index}`} type="number" min="1" max="1000" required value={item.quantity || ''} onChange={(event) => changeItem(index, { quantity: Number(event.target.value) })} /></label>
-          {items.length > 1 && <button type="button" className="catalog-secondary" onClick={() => { setItems((current) => current.filter((_, position) => position !== index)); setRequestKey(null) }}>Retirer</button>}
+          <label><span id={`order-quantity-label-${index}`}>Quantité</span><input disabled={busy} aria-labelledby={`order-quantity-label-${index}`} type="number" min="1" max="1000" required value={item.quantity || ''} onChange={(event) => changeItem(index, { quantity: Number(event.target.value) })} /></label>
+          {items.length > 1 && <button type="button" disabled={busy} className="catalog-secondary" onClick={() => { setItems((current) => current.filter((_, position) => position !== index)); setAttempt(null) }}>Retirer</button>}
         </div>)}
         <div className="catalog-actions">
-          {items.length < 10 && <button type="button" className="catalog-secondary" onClick={() => { setItems((current) => [...current, { product_id: 0, quantity: 1 }]); setRequestKey(null) }}>Ajouter un article</button>}
+          {items.length < 10 && <button type="button" disabled={busy} className="catalog-secondary" onClick={() => { setItems((current) => [...current, { product_id: 0, quantity: 1 }]); setAttempt(null) }}>Ajouter un article</button>}
           <button type="submit" disabled={busy}>Réserver et créer la commande</button>
         </div>
       </form>

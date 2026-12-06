@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Émettre des exemples synthétiques de clic et de réception pour Kafka."""
 
+import argparse
 import json
 from datetime import datetime, timezone
 from uuid import uuid4
@@ -18,6 +19,21 @@ def examples():
     return click, click, delivery, rejected
 
 
+def privacy_examples():
+    click, _, delivery, rejected = examples()
+    marker = "synthetic-contact@example.invalid"
+    supplied = {"email": marker, "customer_id": "synthetic-client-secret-572"}
+    click = dict(click, **supplied)
+    return (
+        click, click, dict(delivery, **supplied), dict(click, event_type=marker),
+        dict(click, event_id=marker), dict(click, occurred_at=marker + "Z"),
+        dict(click, visitor_ref=marker), rejected, '{"email":"' + marker + '",',
+    )
+
+
 if __name__ == "__main__":
-    for event in examples():
-        print(json.dumps(event))
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--privacy-fixtures", action="store_true", help="Include synthetic identifiers and malformed input.")
+    args = parser.parse_args()
+    for event in privacy_examples() if args.privacy_fixtures else examples():
+        print(event if isinstance(event, str) else json.dumps(event))

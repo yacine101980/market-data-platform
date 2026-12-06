@@ -32,7 +32,10 @@ type SalesSummary = { status: 'disabled' } | {
   order_peak?: { window_start: string; window_end: string; paid_order_count: number; threshold: number; active: boolean }
 }
 
-type OrderAlert = { order_id: number; type: 'payment_failed' | 'reservation_expired'; occurred_at: string }
+type OrderAlert = { occurred_at: string } & (
+  { order_id: number; type: 'payment_failed' | 'reservation_expired' } |
+  { cart_ref: string; type: 'cart_abandoned' }
+)
 
 const countFormat = new Intl.NumberFormat('fr-FR')
 const fillFormat = new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 2 })
@@ -268,8 +271,9 @@ function Overview({ showOrderAlerts = false }: { showOrderAlerts?: boolean }) {
           <p>Alertes de commande indisponibles.</p>
         ) : orderAlerts.length === 0 && !orderPeak?.active ? <p>Aucune alerte récente.</p> : (
           orderAlerts.length > 0 && <ul>{orderAlerts.map((alert) => (
-            <li key={alert.order_id}>
-              {alert.type === 'payment_failed' ? 'Paiement refusé' : 'Réservation expirée'} · commande #{alert.order_id} ·{' '}
+            <li key={alert.type === 'cart_abandoned' ? alert.cart_ref : alert.order_id}>
+              {alert.type === 'cart_abandoned' ? 'Panier abandonné' :
+                `${alert.type === 'payment_failed' ? 'Paiement refusé' : 'Réservation expirée'} · commande #${alert.order_id}`} ·{' '}
               <time dateTime={alert.occurred_at}>{new Date(alert.occurred_at).toLocaleTimeString('fr-FR')}</time>
             </li>
           ))}</ul>

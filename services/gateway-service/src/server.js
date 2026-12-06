@@ -43,6 +43,7 @@ const routes = [
   { method: 'GET', path: /^\/orders-api\/v1\/order-alerts$/, target: orders, prefix: '/orders-api', roles: appRoles, name: 'commandes.alertes' },
   { method: 'GET', path: /^\/orders-api\/customers$/, target: orders, prefix: '/orders-api', roles: cashier, name: 'commandes.clients' },
   { method: 'GET', path: /^\/orders-api\/v1\/orders(?:\/[1-9][0-9]{0,9})?$/, target: orders, prefix: '/orders-api', roles: orderReaders, name: 'commandes.lecture' },
+  { method: 'POST', path: /^\/orders-api\/v1\/order-drafts\/[0-9a-f-]{36}\/heartbeat$/i, target: orders, prefix: '/orders-api', roles: cashier, name: 'commandes.panier' },
   { method: 'POST', path: /^\/orders-api\/v1\/orders$/, target: orders, prefix: '/orders-api', roles: cashier, name: 'commandes.creation' },
   { method: 'POST', path: /^\/orders-api\/v1\/orders\/[1-9][0-9]{0,9}\/payment$/, target: orders, prefix: '/orders-api', roles: cashier, name: 'commandes.reglement' },
   { method: 'GET', path: /^\/payments-api\/v1\/payments\/[1-9][0-9]{0,9}$/, target: payments, prefix: '/payments-api', roles: cashier, name: 'paiements.lecture' },

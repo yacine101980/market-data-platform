@@ -4,6 +4,7 @@ const http = require('node:http');
 const { poolFor } = require('../shared/pool');
 const { error, send, json, internal, positiveInt, failure } = require('../shared/http');
 const { createOrder, choosePayment, advanceCheckout, ordersView, health, recentAlerts } = require('./checkout');
+const { draftId, touchDraft, expireDrafts, refreshAfter } = require('./drafts');
 const { traced } = require('../shared/telemetry');
 
 const service = 'orders-service';
@@ -39,6 +40,12 @@ const server = http.createServer(traced(service, async (req, res) => {
       const id = await createOrder(pool, await json(req), actor(req));
       return send(res, 202, await ordersView(pool, id));
     }
+    const heartbeat = /^\/v1\/order-drafts\/([^/]+)\/heartbeat$/.exec(path);
+    if (req.method === 'POST' && heartbeat) {
+      if (Object.keys(await json(req, 128)).length) throw error(400, 'Le panier attend un objet JSON vide.');
+      await touchDraft(pool, draftId(heartbeat[1]), actor(req));
+      return send(res, 200, { refresh_after_seconds: refreshAfter });
+    }
     const match = /^\/v1\/orders\/([1-9][0-9]{0,9})(\/payment)?$/.exec(path);
     if (match) {
       const id = positiveInt(Number(match[1]), 'order_id');
@@ -61,6 +68,10 @@ let timer;
 let transition = Promise.resolve();
 function work() {
   transition = advanceCheckout(pool)
+    .then(async (advanced) => {
+      await expireDrafts(pool);
+      return advanced;
+    })
     .catch((issue) => {
       console.error(JSON.stringify({ service, level: 'error', code: 'checkout_worker_unavailable', database_code: issue.code }));
       return false;
