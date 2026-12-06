@@ -1,0 +1,9 @@
+{
+  "name": "market-gateway",
+  "version": "0.1.0",
+  "private": true,
+  "dependencies": {
+    "graphql": "16.15.0",
+    "kafkajs": "2.2.4"
+  }
+}

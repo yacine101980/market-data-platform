@@ -1,0 +1,224 @@
+openapi: 3.1.0
+info:
+  title: Recette intégrée Market
+  version: 1.0.0
+servers:
+  - url: http://127.0.0.1:4180
+security:
+  - MarketSession: []
+paths:
+  /orders-api/v1/order-alerts:
+    get:
+      summary: Lire les alertes de commande de la dernière heure
+      responses:
+        '200':
+          description: Paniers abandonnés avant commande, refus et expirations après compensation, du plus récent au plus ancien.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    maxItems: 25
+                    items:
+                      oneOf:
+                        - type: object
+                          required: [order_id, type, occurred_at]
+                          properties:
+                            order_id: {type: integer, minimum: 1}
+                            type: {type: string, enum: [payment_failed, reservation_expired]}
+                            occurred_at: {type: string, format: date-time}
+                        - type: object
+                          required: [cart_ref, type, occurred_at]
+                          properties:
+                            cart_ref: {type: string, format: uuid}
+                            type: {const: cart_abandoned}
+                            occurred_at: {type: string, format: date-time}
+        '401': {description: Session absente ou expirée.}
+        '403': {description: Rôle insuffisant.}
+        '429': {description: Limite de requêtes atteinte.}
+  /orders-api/v1/order-drafts/{id}/heartbeat:
+    post:
+      summary: Établir ou renouveler un panier avant la commande
+      description: Rôles admin et cashier. Utiliser une référence aléatoire et un objet JSON vide.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, maxProperties: 0}
+      responses:
+        '200':
+          description: Panier actif. Le délai de renouvellement est exprimé en secondes.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [refresh_after_seconds]
+                properties:
+                  refresh_after_seconds: {type: integer, minimum: 1}
+        '400': {description: Requête invalide.}
+        '401': {description: Session absente ou expirée.}
+        '403': {description: Rôle insuffisant.}
+        '409': {description: Panier expiré, converti ou associé à un autre opérateur.}
+  /session/login:
+    post:
+      security: []
+      summary: Ouvrir une session opérateur
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email: {type: string, format: email}
+                password: {type: string, writeOnly: true, maxLength: 128}
+      responses:
+        '200':
+          description: Identifiant et rôles de la session.
+          headers:
+            Set-Cookie:
+              description: JWT Market signé, valable 30 minutes.
+              schema: {type: string}
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id, roles]
+                properties:
+                  id: {type: integer}
+                  roles: {type: array, items: {type: string}}
+        '401': {description: Identifiants invalides.}
+        '429': {description: Limite de tentatives atteinte.}
+  /orders-api/v1/orders:
+    get:
+      summary: Lire au plus 50 commandes récentes
+      description: Rôles admin, cashier, analyst et logistics.
+      responses:
+        '200':
+          description: Commandes les plus récentes en premier.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items: {$ref: '#/components/schemas/Order'}
+        '401': {description: Session absente ou expirée.}
+        '403': {description: Rôle insuffisant.}
+    post:
+      summary: Enregistrer la commande et demander la réservation du stock
+      description: Rôles admin et cashier. Même clé et requête identique pour rejouer la demande.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [idempotency_key, customer_id, warehouse_id, items]
+              properties:
+                idempotency_key: {type: string, pattern: '^[a-zA-Z0-9_-]{16,96}$'}
+                draft_id: {type: string, format: uuid}
+                customer_id: {type: integer, minimum: 1, maximum: 2147483647}
+                warehouse_id: {type: integer, minimum: 1, maximum: 2147483647}
+                items:
+                  type: array
+                  minItems: 1
+                  maxItems: 10
+                  items:
+                    type: object
+                    required: [product_id, quantity]
+                    properties:
+                      product_id: {type: integer, minimum: 1, maximum: 2147483647}
+                      quantity: {type: integer, minimum: 1, maximum: 1000}
+      responses:
+        '202': {$ref: '#/components/responses/Order'}
+        '400': {description: Données invalides.}
+        '401': {description: Session absente ou expirée.}
+        '403': {description: Rôle insuffisant.}
+        '404': {description: Client inconnu.}
+        '409': {description: Article indisponible, panier inactif ou clé utilisée par une autre requête.}
+  /orders-api/v1/orders/{id}:
+    parameters:
+      - $ref: '#/components/parameters/OrderId'
+    get:
+      summary: Lire la commande et l’avancement de la Saga
+      description: Rôles admin, cashier, analyst et logistics.
+      responses:
+        '200': {$ref: '#/components/responses/Order'}
+        '401': {description: Session absente ou expirée.}
+        '403': {description: Rôle insuffisant.}
+        '404': {description: Commande inconnue.}
+  /orders-api/v1/orders/{id}/payment:
+    parameters:
+      - $ref: '#/components/parameters/OrderId'
+    post:
+      summary: Enregistrer la décision de règlement de l’opérateur
+      description: Rôles admin et cashier. Une répétition avec la même décision est idempotente.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [decision]
+              properties:
+                decision: {type: string, enum: [APPROVED, REJECTED]}
+      responses:
+        '202': {$ref: '#/components/responses/Order'}
+        '400': {description: Décision invalide.}
+        '401': {description: Session absente ou expirée.}
+        '403': {description: Rôle insuffisant.}
+        '404': {description: Commande inconnue.}
+        '409': {description: Commande non réglable ou décision en conflit.}
+components:
+  securitySchemes:
+    MarketSession:
+      type: apiKey
+      in: cookie
+      name: market_session
+      description: JWT signé émis à la connexion, porté par un cookie HttpOnly et SameSite Strict.
+  parameters:
+    OrderId:
+      name: id
+      in: path
+      required: true
+      schema: {type: integer, minimum: 1, maximum: 2147483647}
+  responses:
+    Order:
+      description: Commande persistée et état courant de la Saga.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Order'}
+  schemas:
+    Order:
+      type: object
+      required: [id, customer_id, status, stage, total_cents, created_at, items]
+      properties:
+        id: {type: integer}
+        customer_id: {type: integer}
+        status: {type: string, enum: [PENDING, PAID, PAYMENT_FAILED, CANCELLED, PREPARING, SHIPPED, DELIVERED]}
+        stage: {enum: [RESERVING, AWAITING_PAYMENT, SETTLING, COMPENSATING, DONE, null]}
+        total_cents: {type: integer, minimum: 0}
+        created_at: {type: string, format: date-time}
+        reservation_expires_at: {type: [string, 'null'], format: date-time}
+        closed_reason: {enum: [payment_failed, reservation_expired, null]}
+        items:
+          type: array
+          items:
+            type: object
+            required: [product_id, quantity, unit_price_cents]
+            properties:
+              product_id: {type: integer}
+              quantity: {type: integer}
+              unit_price_cents: {type: integer}

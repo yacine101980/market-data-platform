@@ -1,5 +1,27 @@
 # Suivi Market Data Platform
 
+## Clôture technique du lot A · 6 décembre 2026
+
+Le candidat de la PR nº 6 couvre la démonstration du lot A avec les services de la recette intégrée. Le règlement est confirmé par un opérateur habilité sur des données fictives. `main` à `a5150a1` reste la référence publiée de la campagne Windows.
+
+| État | Périmètre et preuve |
+|---|---|
+| **INIT** | Lot A évalué à 12 % au commit `f832780`. |
+| **DONE** | Le panier de saisie expiré déclenche **Panier abandonné** dans Vue d’ensemble. Chrome confirme l’absence de création de commande et la stabilité des quantités. Le test d’API vérifie les droits, le rejeu d’une commande issue d’un panier converti et la distinction avec la réservation expirée. |
+| **DONE · Lakehouse** | Avec un topic et un préfixe isolés sur SILO compatible MinIO de recette, Spark a lu neuf messages. Delta conserve neuf lignes Raw, deux événements Silver et six rejets. Le rejeu conserve les lignes et les versions Delta. Le contact et les identifiants fictifs de la recette sont absents des trois tables. |
+| **PROBLEMS** | Windows a signalé un `404` avec `{"error":"Not found"}` sur le port Stock direct de `a5150a1`. La reconstruction ciblée avec les volumes existants a résolu le même symptôme en laboratoire sur Mac. La répétition du test sur Windows reste à consigner. |
+| **TODO** | Recette de la PR sur Windows via la Gateway, décision collective sur les durées et les anciennes données du Lakehouse, puis répétition et validation de livraison. |
+| **STATUS** | **100 % des fonctionnalités du périmètre de recette du lot A démontrées en laboratoire.** Le barème formel donne **95,75 %** tant que le dernier quart du jalon Lakehouse reste soumis à la revue de conservation. |
+| **ABLE TO END** | Démonstration du lot A prête. La clôture d’équipe attend la recette Windows, l’accord sur la conservation et le relevé de répétition. |
+
+[Guide de recette intégrée](CHECKOUT.md) · [Dictionnaire Lakehouse et conditions de conservation](data-model/LAKEHOUSE.md) · [PR nº 6](https://github.com/yacine101980/market-data-platform/pull/6)
+
+## Candidat de recette intégrée du 6 décembre 2026
+
+La branche `work/market-checkout` part de `main` (`a5150a1`). Elle raccorde Commandes, Paiement, Auth et les cinq écrans à la passerelle. La Saga conserve les décisions et reprend après interruption. Les commandes payées publient `order.paid` depuis une Outbox et alimentent les ventes du Lakehouse.
+
+La recette en laboratoire a démontré un paiement accepté, le rejeu, la restitution après refus et la compensation quand la deuxième ligne manque de stock. Une panne de Paiement a été signalée puis compensée après redémarrage. Une panne de Stock a ouvert le circuit et déclenché une alerte Prometheus. Grafana affiche les métriques et le collecteur OpenTelemetry reçoit des traces corrélées. La répétition avec l’équipe se prépare à partir du [guide de recette intégrée](CHECKOUT.md).
+
 Point de départ du 5 décembre 2026. La PR nº 3 est fusionnée dans `main` au commit `768f862`. L’audit de référence estime l’avancement à **37 % pour le projet** et **54 % pour le périmètre A**. Les jalons du tableau permettent de mettre à jour ces estimations avec des preuves d’exécution.
 
 ## Audit actualisé du 5 décembre 2026

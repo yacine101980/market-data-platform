@@ -18,7 +18,9 @@ from market_common import (
 from market_insights import append_delta
 
 
-UUID = r"(?i)^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$"
+UUID = r"(?i)^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\z"
+ISO_WITH_OFFSET = r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{1,9})?(Z|[+-][0-9]{2}:[0-9]{2})\z"
+VALID_VISITOR_MARKER = "00000000-0000-0000-0000-000000000000"
 SCHEMA = T.StructType([
     T.StructField("schema_version", T.IntegerType()),
     T.StructField("event_id", T.StringType()),
@@ -29,6 +31,27 @@ SCHEMA = T.StructType([
     T.StructField("warehouse_id", T.IntegerType()),
     T.StructField("quantity", T.IntegerType()),
 ])
+
+
+def minimized_activity_raw(raw):
+    parsed = parse_event(raw, SCHEMA)
+    visitor = F.col("visitor_ref")
+    allowed = F.struct(
+        "schema_version",
+        F.when(F.col("event_id").rlike(UUID), F.col("event_id")).alias("event_id"),
+        F.when(F.col("event_type").isin("catalog.product_viewed", "delivery.received"), F.col("event_type")).alias("event_type"),
+        F.when(F.col("occurred_at").rlike(ISO_WITH_OFFSET), F.col("occurred_at")).alias("occurred_at"),
+        "product_id",
+        F.when(visitor.rlike(UUID), F.lit(VALID_VISITOR_MARKER))
+        .when(visitor.isNotNull(), F.lit("invalid")).alias("visitor_ref"),
+        "warehouse_id",
+        "quantity",
+    )
+    # Keep a null payload for malformed input and preserve its Kafka coordinates for diagnosis.
+    return parsed.select(
+        "topic", "partition", "offset", "kafka_timestamp",
+        F.when(~F.col("_missing_payload") & F.col("_corrupt_record").isNull(), F.to_json(allowed)).alias("raw_json"),
+    )
 
 
 def activity_event_quality(raw):
@@ -69,6 +92,8 @@ def curated_activity(raw):
         activity_event_quality(raw)
         .filter(F.col("rejection_reason").isNull())
         .drop("occurred_at", "raw_json", "rejection_reason")
+        # Preserve the Delta/checkpoint schema. Silver holds no visitor identifier.
+        .withColumn("visitor_ref", F.lit(None).cast("string"))
         .withWatermark("occurred_at_utc", "2 minutes")
         .dropDuplicatesWithinWatermark(["event_id"])
     )
@@ -98,7 +123,7 @@ def main():
             .option("failOnDataLoss", "true")
             .load()
         )
-        raw_path = write_activity(spark, root, "raw", raw_stock(source))
+        raw_path = write_activity(spark, root, "raw", minimized_activity_raw(raw_stock(source)))
         events = curated_activity(spark.readStream.format("delta").option("withEventTimeOrder", "true").load(raw_path))
         silver_path = write_activity(spark, root, "silver", events)
         rejected = rejected_events(activity_event_quality(spark.readStream.format("delta").load(raw_path)))

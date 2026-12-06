@@ -1,8 +1,12 @@
 
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import './App.css'
 import Catalog from './pages/Catalog'
 import Overview from './pages/Overview'
+import Orders from './pages/Orders'
+import Observability from './pages/Observability'
+import StockAdjustment from './pages/StockAdjustment'
+import type { MarketSession } from './marketApi'
 
 type Warehouse = {
   id: number
@@ -48,13 +52,20 @@ type CatalogResponse = {
 
 
 
-function App() {
+const roleNames: Record<string, string> = {
+  admin: 'Administrateur', cashier: 'Caissier', analyst: 'Analyste', logistics: 'Logisticien', catalog_manager: 'Gestionnaire Catalogue',
+}
+
+function App({ session, onLogout }: { session?: MarketSession; onLogout?: () => void } = {}) {
   const [productNames, setProductNames] = useState<Record<number, string>>({})
-  const [activePage, setActivePage] = useState<'overview' | 'catalog' | 'logistics'>('logistics')
+  const [activePage, setActivePage] = useState<'overview' | 'catalog' | 'logistics' | 'orders' | 'observability'>(session ? 'overview' : 'logistics')
+  const hasRole = (...roles: string[]) => !!session?.roles.some((role) => roles.includes(role))
+  const [catalogReady, setCatalogReady] = useState(false)
   const [stocks, setStocks] = useState<Stock[]>([])
   const [warehouses, setWarehouses] = useState<Warehouse[]>([])
   const [stockAlerts, setStockAlerts] = useState<StockAlert[] | null>()
   const [loading, setLoading] = useState(true)
+  const warehouseRequest = useRef(0)
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
@@ -82,6 +93,7 @@ function App() {
   }, [activePage])
 
   async function loadWarehouses() {
+    const request = ++warehouseRequest.current
     try {
       setLoading(true)
       setError(null)
@@ -105,18 +117,21 @@ function App() {
         throw new Error('Format de réponse API invalide')
       }
 
-      setWarehouses(warehouseResult.data)
-      setStocks(stockResult.data)
+      if (request === warehouseRequest.current) {
+        setWarehouses(warehouseResult.data)
+        setStocks(stockResult.data)
+      }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Erreur inconnue')
+      if (request === warehouseRequest.current) setError(err instanceof Error ? err.message : 'Erreur inconnue')
     } finally {
-      setLoading(false)
+      if (request === warehouseRequest.current) setLoading(false)
     }
   }
 
   // Récupérer les noms des produits actifs depuis GraphQL / MongoDB.
   // En cas d'indisponibilité du Catalogue, les stocks restent visibles.
   async function loadProductNames() {
+    setCatalogReady(false)
     try {
       const response = await fetch('/catalog-api/graphql', {
         method: 'POST',
@@ -154,6 +169,7 @@ function App() {
       }
 
       setProductNames(names)
+      setCatalogReady(true)
     } catch (err) {
       console.warn('Catalogue indisponible :', err)
     }
@@ -210,7 +226,10 @@ function App() {
             Vue d'ensemble
           </button>
 
-          <div className="nav-item">Commandes</div>
+          {hasRole('admin', 'cashier', 'analyst', 'logistics') && <button
+            type="button" className={`nav-item ${activePage === 'orders' ? 'active' : ''}`}
+            aria-current={activePage === 'orders' ? 'page' : undefined} onClick={() => setActivePage('orders')}
+          >Commandes</button>}
 
           <button
             type="button"
@@ -228,21 +247,31 @@ function App() {
             Logistique
           </button>
 
-          <div className="nav-item">Observabilité</div>
+          {hasRole('admin', 'analyst', 'logistics') && <button
+            type="button" className={`nav-item ${activePage === 'observability' ? 'active' : ''}`}
+            aria-current={activePage === 'observability' ? 'page' : undefined} onClick={() => setActivePage('observability')}
+          >Observabilité</button>}
         </nav>
 
         <p className="sidebar-footer">
           Market · Projet Data Engineering
         </p>
+        {session && <p className="sidebar-role">{session.roles.map((role) => roleNames[role] ?? role).join(' · ')}
+          {hasRole('analyst') && session.roles.length === 1 && ' · Lecture seule'}</p>}
+        {onLogout && <button type="button" className="catalog-secondary" onClick={onLogout}>Se déconnecter</button>}
       </aside>
 
       {/* CONTENU PRINCIPAL */}
       <main className="content">
         {activePage === 'overview' ? (
-          <Overview />
+          <Overview showOrderAlerts={!!session} />
         ) : activePage === 'catalog' ? (
           // PAGE CATALOGUE - MongoDB / GraphQL
-          <Catalog />
+          <Catalog canWrite={!session || hasRole('admin', 'catalog_manager')} />
+        ) : activePage === 'orders' ? (
+          <Orders canWrite={hasRole('admin', 'cashier')} />
+        ) : activePage === 'observability' ? (
+          <Observability />
         ) : (
           // PAGE LOGISTIQUE - PostgreSQL / API Stock
           <>
@@ -262,6 +291,10 @@ function App() {
                 Actualiser
               </button>
             </header>
+
+            {(!session || hasRole('admin', 'logistics', 'catalog_manager')) && <StockAdjustment
+              productNames={productNames} warehouses={warehouses} stocks={stocks} ready={catalogReady && !error}
+              onAdjusted={() => { void loadWarehouses() }} />}
 
             {loading && <p>Chargement des données...</p>}
 

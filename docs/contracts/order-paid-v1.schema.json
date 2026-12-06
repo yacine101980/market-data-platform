@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Commande payée Market v1",
-  "description": "Contrat proposé au membre B. Le producteur émet cet événement après la confirmation du paiement.",
+  "description": "Le service Commandes enregistre cet événement dans son Outbox après la confirmation du règlement.",
   "type": "object",
   "required": ["schema_version", "event_type", "event_id", "order_id", "occurred_at", "total_cents", "currency"],
   "properties": {

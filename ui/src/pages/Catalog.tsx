@@ -224,7 +224,7 @@ function readAttributes(rows: AttributeDraft[]): ProductAttributes {
   return Object.fromEntries(attributes)
 }
 
-export default function Catalog() {
+export default function Catalog({ canWrite = true }: { canWrite?: boolean }) {
   const [products, setProducts] = useState<Product[]>([])
   const [availability, setAvailability] = useState<Map<number, number> | null>(null)
   const [stockRefresh, setStockRefresh] = useState(0)
@@ -542,13 +542,13 @@ export default function Catalog() {
             Actualiser
           </button>
 
-          <button
+          {canWrite && <button
             type="button"
             onClick={openCreate}
             disabled={saving}
           >
             + Ajouter un produit
-          </button>
+          </button>}
         </div>
       </header>
 
@@ -578,7 +578,7 @@ export default function Catalog() {
       </section>
 
       {/* FORMULAIRE AJOUT / MODIFICATION */}
-      {formMode && (
+      {canWrite && formMode && (
         <section className="panel">
           <h2>
             {formMode === 'create'
@@ -772,7 +772,7 @@ export default function Catalog() {
                   <th>Prix</th>
                   <th>Stock disponible</th>
                   <th>Statut</th>
-                  <th>Actions</th>
+                  {canWrite && <th>Actions</th>}
                 </tr>
               </thead>
 
@@ -806,7 +806,7 @@ export default function Catalog() {
                       </span>
                     </td>
 
-                    <td>
+                    {canWrite && <td>
                       <div className="catalog-row-actions">
                         <button
                           type="button"
@@ -826,7 +826,7 @@ export default function Catalog() {
                           Archiver
                         </button>
                       </div>
-                    </td>
+                    </td>}
                   </tr>
                 ))}
               </tbody>

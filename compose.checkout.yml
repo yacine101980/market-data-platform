@@ -1,0 +1,121 @@
+services:
+  gateway:
+    build:
+      context: .
+      dockerfile: services/gateway-service/Dockerfile
+    restart: unless-stopped
+    environment:
+      MARKET_INTERNAL_TOKEN: ${MARKET_INTERNAL_TOKEN:?Definir MARKET_INTERNAL_TOKEN dans .env}
+      MARKET_SESSION_SECRET: ${MARKET_SESSION_SECRET:?Definir MARKET_SESSION_SECRET dans .env}
+      MARKET_COOKIE_SECURE: ${MARKET_COOKIE_SECURE:-false}
+      MARKET_PUBLIC_ORIGIN: ${MARKET_PUBLIC_ORIGIN:-}
+    ports:
+      - "127.0.0.1:${MARKET_GATEWAY_PORT:-4180}:3000"
+    depends_on:
+      auth-service:
+        condition: service_started
+      orders-service:
+        condition: service_started
+      payments-service:
+        condition: service_started
+      inventory-service:
+        condition: service_started
+      catalog-service:
+        condition: service_started
+      analytics-service:
+        condition: service_started
+
+  orders-service:
+    ports: !reset []
+    environment:
+      MARKET_INTERNAL_TOKEN: ${MARKET_INTERNAL_TOKEN:?Definir MARKET_INTERNAL_TOKEN dans .env}
+      MARKET_STOCK_SAGA_TOKEN: ${MARKET_STOCK_SAGA_TOKEN:?Definir MARKET_STOCK_SAGA_TOKEN dans .env}
+      MARKET_PAYMENT_TOKEN: ${MARKET_PAYMENT_TOKEN:?Definir MARKET_PAYMENT_TOKEN dans .env}
+      CHECKOUT_RESERVATION_TTL_SECONDS: ${CHECKOUT_RESERVATION_TTL_SECONDS:-1800}
+      CHECKOUT_DRAFT_TTL_SECONDS: ${CHECKOUT_DRAFT_TTL_SECONDS:-900}
+  payments-service:
+    ports: !reset []
+    environment:
+      MARKET_INTERNAL_TOKEN: ${MARKET_INTERNAL_TOKEN:?Definir MARKET_INTERNAL_TOKEN dans .env}
+      MARKET_PAYMENT_TOKEN: ${MARKET_PAYMENT_TOKEN:?Definir MARKET_PAYMENT_TOKEN dans .env}
+  auth-service:
+    ports: !reset []
+    environment:
+      MARKET_INTERNAL_TOKEN: ${MARKET_INTERNAL_TOKEN:?Definir MARKET_INTERNAL_TOKEN dans .env}
+      MARKET_SESSION_SECRET: ${MARKET_SESSION_SECRET:?Definir MARKET_SESSION_SECRET dans .env}
+  catalog-service:
+    ports: !reset []
+  inventory-service:
+    ports: !reset []
+    environment:
+      MARKET_STOCK_SAGA_TOKEN: ${MARKET_STOCK_SAGA_TOKEN:?Definir MARKET_STOCK_SAGA_TOKEN dans .env}
+  analytics-service:
+    ports: !reset []
+    environment:
+      SALES_EVENTS_TOPIC: ${SALES_EVENTS_TOPIC:-orders.paid}
+      SALES_PEAK_THRESHOLD: ${SALES_PEAK_THRESHOLD:-10}
+      SALES_PEAK_WINDOW_MINUTES: ${SALES_PEAK_WINDOW_MINUTES:-5}
+  postgres:
+    ports: !reset []
+  pgadmin:
+    profiles: ["dev-admin"]
+  mongo-express:
+    profiles: ["dev-admin"]
+  kafka:
+    ports: !reset []
+    environment:
+      KAFKA_HEAP_OPTS: ${MARKET_KAFKA_HEAP_OPTS:--Xms128m -Xmx256m}
+  minio:
+    ports: !reset []
+  lakehouse-init:
+    profiles: !reset []
+
+  checkout-topics:
+    image: apache/kafka:4.2.2
+    entrypoint: ["/bin/bash", "-ec"]
+    command:
+      - |
+        kafka_topics=/opt/kafka/bin/kafka-topics.sh
+        for topic in stock.events "$$SALES_EVENTS_TOPIC"; do
+          "$$kafka_topics" --bootstrap-server kafka:19092 --create --if-not-exists --topic "$$topic" --partitions 1 --replication-factor 1
+        done
+    environment:
+      SALES_EVENTS_TOPIC: ${SALES_EVENTS_TOPIC:-orders.paid}
+    depends_on:
+      kafka:
+        condition: service_healthy
+
+  inventory-outbox-worker:
+    depends_on:
+      checkout-topics:
+        condition: service_completed_successfully
+
+  orders-outbox-worker:
+    build:
+      context: ./services
+      dockerfile: orders-service/Dockerfile
+    command: ["node", "src/publish.js"]
+    restart: unless-stopped
+    environment:
+      DB_HOST: postgres
+      DB_PORT: "5432"
+      DB_NAME: market_db
+      DB_USER: orders_svc
+      DB_PASSWORD: ${ORDERS_DB_PASSWORD:?Definir ORDERS_DB_PASSWORD dans .env}
+      KAFKA_BROKER: kafka:19092
+      SALES_EVENTS_TOPIC: ${SALES_EVENTS_TOPIC:-orders.paid}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      checkout-topics:
+        condition: service_completed_successfully
+
+  spark-stream:
+    restart: "on-failure:3"
+    environment:
+      SALES_EVENTS_TOPIC: ${SALES_EVENTS_TOPIC:-orders.paid}
+    depends_on:
+      checkout-topics:
+        condition: service_completed_successfully
+      lakehouse-init:
+        condition: service_completed_successfully

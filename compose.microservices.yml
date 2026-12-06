@@ -1,7 +1,9 @@
 # Extension demo, utilisee avec: docker compose -f docker-compose.yml -f compose.microservices.yml up -d --build
 services:
   orders-service:
-    build: ./services/orders-service
+    build:
+      context: ./services
+      dockerfile: orders-service/Dockerfile
     restart: unless-stopped
     environment:
       DB_HOST: postgres
@@ -29,7 +31,9 @@ services:
       postgres:
         condition: service_healthy
   payments-service:
-    build: ./services/payments-service
+    build:
+      context: ./services
+      dockerfile: payments-service/Dockerfile
     restart: unless-stopped
     environment:
       DB_HOST: postgres
@@ -43,7 +47,9 @@ services:
       postgres:
         condition: service_healthy
   auth-service:
-    build: ./services/auth-service
+    build:
+      context: ./services
+      dockerfile: auth-service/Dockerfile
     restart: unless-stopped
     environment:
       DB_HOST: postgres

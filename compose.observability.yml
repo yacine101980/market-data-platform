@@ -1,0 +1,45 @@
+services:
+  gateway:
+    environment:
+      MARKET_MONITORING: "true"
+      SALES_EVENTS_TOPIC: ${SALES_EVENTS_TOPIC:-orders.paid}
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+  orders-service:
+    environment:
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+  payments-service:
+    environment:
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+  auth-service:
+    environment:
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+
+  prometheus:
+    build: ./observability/prometheus
+    restart: unless-stopped
+    command: ["--config.file=/etc/prometheus/prometheus.yml", "--storage.tsdb.retention.time=7d"]
+    volumes:
+      - prometheus_data:/prometheus
+
+  grafana:
+    build: ./observability/grafana
+    restart: unless-stopped
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${MARKET_GRAFANA_PASSWORD:?Definir MARKET_GRAFANA_PASSWORD dans .env}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GOMEMLIMIT: ${MARKET_GRAFANA_MEMORY:-200MiB}
+    ports:
+      - "127.0.0.1:${MARKET_GRAFANA_PORT:-4190}:3000"
+    volumes:
+      - grafana_data:/var/lib/grafana
+    depends_on:
+      prometheus:
+        condition: service_started
+
+  otel-collector:
+    build: ./observability/otel
+    restart: unless-stopped
+
+volumes:
+  prometheus_data:
+  grafana_data:

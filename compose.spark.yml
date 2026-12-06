@@ -40,9 +40,11 @@ services:
     profiles: ["streaming"]
     command:
       - "--master"
-      - "local[2]"
+      - "local[${SPARK_STREAM_THREADS:-2}]"
+      - "--driver-memory"
+      - "${SPARK_STREAM_DRIVER_MEMORY:-1g}"
       - "--packages"
-      - &spark-delta-packages "org.apache.spark:spark-sql-kafka-0-10_2.13:4.1.3,org.apache.hadoop:hadoop-aws:3.4.2,io.delta:delta-spark_2.13:4.1.0"
+      - &spark-delta-packages "org.apache.spark:spark-sql-kafka-0-10_2.13:4.1.3,org.apache.hadoop:hadoop-aws:3.4.2,io.delta:delta-spark_4.1_2.13:4.4.0"
       - "--conf"
       - "spark.jars.ivy=/tmp/ivy"
       - "/opt/spark/jobs/market_stream.py"
@@ -54,6 +56,7 @@ services:
       STOCK_ALERT_THRESHOLD: ${STOCK_ALERT_THRESHOLD:-5}
       STOCK_WATERMARK_SECONDS: ${STOCK_WATERMARK_SECONDS:-120}
       STOCK_WINDOW_SECONDS: ${STOCK_WINDOW_SECONDS:-60}
+      STOCK_WINDOW_METRICS_ENABLED: ${STOCK_WINDOW_METRICS_ENABLED:-true}
       SALES_EVENTS_TOPIC: ${SALES_EVENTS_TOPIC:-}
 
   spark-insights:
