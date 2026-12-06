@@ -440,33 +440,6 @@ button.catalog-danger {
   color: #166534;
 }
 
-.hourly-sales {
-  display: grid;
-  gap: 10px;
-  max-width: 640px;
-  padding: 0;
-  list-style: none;
-}
-
-.hourly-sales li {
-  display: grid;
-  grid-template-columns: 3.5rem minmax(0, 1fr) 3rem;
-  align-items: center;
-  gap: 12px;
-}
-
-.hourly-sales-track {
-  overflow: hidden;
-  height: 10px;
-  border-radius: 6px;
-  background: #e2e8f0;
-}
-
-.hourly-sales-track span {
-  display: block;
-  height: 100%;
-  background: #2563eb;
-}
 
 }
 
