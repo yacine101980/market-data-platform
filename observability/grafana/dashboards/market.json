@@ -1,0 +1,15 @@
+{
+  "uid": "market-platform",
+  "title": "Market · Observabilité plateforme",
+  "schemaVersion": 39,
+  "refresh": "10s",
+  "time": {"from": "now-15m", "to": "now"},
+  "panels": [
+    {"id": 1, "type": "timeseries", "title": "Santé des services", "gridPos": {"h": 8, "w": 12, "x": 0, "y": 0}, "datasource": {"type": "prometheus", "uid": "market-prometheus"}, "targets": [{"refId": "A", "expr": "market_service_healthy", "legendFormat": "{{ service }}"}]},
+    {"id": 2, "type": "timeseries", "title": "Débit par topic Kafka", "gridPos": {"h": 8, "w": 12, "x": 12, "y": 0}, "datasource": {"type": "prometheus", "uid": "market-prometheus"}, "targets": [{"refId": "A", "expr": "sum by (topic) (rate(market_kafka_high_watermark_total[1m]))", "legendFormat": "{{ topic }} · msg/s"}]},
+    {"id": 3, "type": "timeseries", "title": "Latence moyenne à la passerelle", "gridPos": {"h": 8, "w": 12, "x": 0, "y": 8}, "datasource": {"type": "prometheus", "uid": "market-prometheus"}, "targets": [{"refId": "A", "expr": "rate(market_gateway_duration_seconds_total[1m]) / clamp_min(rate(market_gateway_requests_total[1m]), 0.001)", "legendFormat": "{{ route }} · s"}]},
+    {"id": 4, "type": "timeseries", "title": "Erreurs serveur", "gridPos": {"h": 8, "w": 12, "x": 12, "y": 8}, "datasource": {"type": "prometheus", "uid": "market-prometheus"}, "targets": [{"refId": "A", "expr": "rate(market_gateway_errors_total[1m])", "legendFormat": "{{ route }} · erreurs/s"}]},
+    {"id": 5, "type": "timeseries", "title": "Commandes en reprise et Outbox en attente", "gridPos": {"h": 8, "w": 12, "x": 0, "y": 16}, "datasource": {"type": "prometheus", "uid": "market-prometheus"}, "targets": [{"refId": "A", "expr": "market_checkout_retries", "legendFormat": "Saga en reprise"}, {"refId": "B", "expr": "market_checkout_outbox_pending", "legendFormat": "Outbox en attente"}]},
+    {"id": 6, "type": "table", "title": "Alertes actives", "gridPos": {"h": 8, "w": 12, "x": 12, "y": 16}, "datasource": {"type": "prometheus", "uid": "market-prometheus"}, "targets": [{"refId": "A", "expr": "ALERTS{alertstate=\"firing\"}", "instant": true, "format": "table"}]}
+  ]
+}

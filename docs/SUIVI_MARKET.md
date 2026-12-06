@@ -1,5 +1,11 @@
 # Suivi Market Data Platform
 
+## Candidat de recette intégrée du 6 décembre 2026
+
+La branche `work/market-checkout` part de `main` (`a5150a1`). Elle raccorde Commandes, Paiement, Auth et les cinq écrans à la passerelle. La Saga conserve les décisions et reprend après interruption. Les commandes payées publient `order.paid` depuis une Outbox et alimentent les ventes du Lakehouse.
+
+La recette en laboratoire a démontré un paiement accepté, le rejeu, la restitution après refus et la compensation quand la deuxième ligne manque de stock. Une panne de Paiement a été signalée puis compensée après redémarrage. Une panne de Stock a ouvert le circuit et déclenché une alerte Prometheus. Grafana affiche les métriques et le collecteur OpenTelemetry reçoit des traces corrélées. La répétition avec l’équipe se prépare à partir du [guide de recette intégrée](CHECKOUT.md).
+
 Point de départ du 5 décembre 2026. La PR nº 3 est fusionnée dans `main` au commit `768f862`. L’audit de référence estime l’avancement à **37 % pour le projet** et **54 % pour le périmètre A**. Les jalons du tableau permettent de mettre à jour ces estimations avec des preuves d’exécution.
 
 ## Audit actualisé du 5 décembre 2026

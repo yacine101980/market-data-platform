@@ -3,6 +3,9 @@ import { useEffect, useState } from 'react'
 import './App.css'
 import Catalog from './pages/Catalog'
 import Overview from './pages/Overview'
+import Orders from './pages/Orders'
+import Observability from './pages/Observability'
+import type { MarketSession } from './marketApi'
 
 type Warehouse = {
   id: number
@@ -48,9 +51,10 @@ type CatalogResponse = {
 
 
 
-function App() {
+function App({ session, onLogout }: { session?: MarketSession; onLogout?: () => void } = {}) {
   const [productNames, setProductNames] = useState<Record<number, string>>({})
-  const [activePage, setActivePage] = useState<'overview' | 'catalog' | 'logistics'>('logistics')
+  const [activePage, setActivePage] = useState<'overview' | 'catalog' | 'logistics' | 'orders' | 'observability'>(session ? 'overview' : 'logistics')
+  const hasRole = (...roles: string[]) => !!session?.roles.some((role) => roles.includes(role))
   const [stocks, setStocks] = useState<Stock[]>([])
   const [warehouses, setWarehouses] = useState<Warehouse[]>([])
   const [stockAlerts, setStockAlerts] = useState<StockAlert[] | null>()
@@ -210,7 +214,10 @@ function App() {
             Vue d'ensemble
           </button>
 
-          <div className="nav-item">Commandes</div>
+          {hasRole('admin', 'cashier', 'analyst', 'logistics') && <button
+            type="button" className={`nav-item ${activePage === 'orders' ? 'active' : ''}`}
+            aria-current={activePage === 'orders' ? 'page' : undefined} onClick={() => setActivePage('orders')}
+          >Commandes</button>}
 
           <button
             type="button"
@@ -228,12 +235,16 @@ function App() {
             Logistique
           </button>
 
-          <div className="nav-item">Observabilité</div>
+          {hasRole('admin', 'analyst', 'logistics') && <button
+            type="button" className={`nav-item ${activePage === 'observability' ? 'active' : ''}`}
+            aria-current={activePage === 'observability' ? 'page' : undefined} onClick={() => setActivePage('observability')}
+          >Observabilité</button>}
         </nav>
 
         <p className="sidebar-footer">
           Market · Projet Data Engineering
         </p>
+        {onLogout && <button type="button" className="catalog-secondary" onClick={onLogout}>Se déconnecter</button>}
       </aside>
 
       {/* CONTENU PRINCIPAL */}
@@ -242,7 +253,11 @@ function App() {
           <Overview />
         ) : activePage === 'catalog' ? (
           // PAGE CATALOGUE - MongoDB / GraphQL
-          <Catalog />
+          <Catalog canWrite={!session || hasRole('admin', 'catalog_manager')} />
+        ) : activePage === 'orders' ? (
+          <Orders canWrite={hasRole('admin', 'cashier')} />
+        ) : activePage === 'observability' ? (
+          <Observability />
         ) : (
           // PAGE LOGISTIQUE - PostgreSQL / API Stock
           <>

@@ -1,8 +1,17 @@
 'use strict';
 
+const { timingSafeEqual } = require('node:crypto');
 const stockService = require('../services/stock.service');
 
 const serviceName = 'inventory-service';
+const sagaToken = process.env.MARKET_STOCK_SAGA_TOKEN;
+
+function allowSaga(req, path) {
+  if (!sagaToken || path === '/v1/stock/adjust') return true;
+  const actual = Buffer.from(req.headers['x-market-stock-saga'] || '');
+  const expected = Buffer.from(sagaToken);
+  return actual.length === expected.length && timingSafeEqual(actual, expected);
+}
 
 // Envoyer une réponse JSON
 function respond(res, status, data) {
@@ -104,6 +113,7 @@ async function handleRequest(req, res) {
       req.method === 'POST' &&
       Object.hasOwn(postRoutes, path)
     ) {
+      if (!allowSaga(req, path)) return respond(res, 403, { error: 'Compte technique Saga requis.' });
       const body = await readJson(req);
       const result = await postRoutes[path](body);
       return respond(res, 200, result);

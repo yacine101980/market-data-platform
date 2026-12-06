@@ -1,0 +1,24 @@
+groups:
+  - name: market
+    rules:
+      - alert: MarketServiceDegraded
+        expr: market_service_healthy == 0
+        for: 10s
+        labels:
+          severity: warning
+        annotations:
+          summary: '{{ $labels.service }} présente une dégradation.'
+      - alert: MarketGatewayUnavailable
+        expr: up{job="market"} == 0
+        for: 10s
+        labels:
+          severity: critical
+        annotations:
+          summary: 'La passerelle ou son point de collecte est indisponible.'
+      - alert: MarketOrderOutboxDelayed
+        expr: market_checkout_outbox_oldest_pending_seconds > 30
+        for: 10s
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Des événements Commandes attendent leur publication Kafka.'
