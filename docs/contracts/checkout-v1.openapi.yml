@@ -7,6 +7,31 @@ servers:
 security:
   - MarketSession: []
 paths:
+  /orders-api/v1/order-alerts:
+    get:
+      summary: Lire les alertes de commande de la dernière heure
+      responses:
+        '200':
+          description: Refus et expirations après compensation, dans l’ordre du plus récent au plus ancien.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    maxItems: 25
+                    items:
+                      type: object
+                      required: [order_id, type, occurred_at]
+                      properties:
+                        order_id: {type: integer, minimum: 1}
+                        type: {type: string, enum: [payment_failed, reservation_expired]}
+                        occurred_at: {type: string, format: date-time}
+        '401': {description: Session absente ou expirée.}
+        '403': {description: Rôle insuffisant.}
+        '429': {description: Limite de requêtes atteinte.}
   /session/login:
     post:
       security: []
@@ -150,6 +175,8 @@ components:
         stage: {enum: [RESERVING, AWAITING_PAYMENT, SETTLING, COMPENSATING, DONE, null]}
         total_cents: {type: integer, minimum: 0}
         created_at: {type: string, format: date-time}
+        reservation_expires_at: {type: [string, 'null'], format: date-time}
+        closed_reason: {enum: [payment_failed, reservation_expired, null]}
         items:
           type: array
           items:

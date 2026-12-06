@@ -29,7 +29,10 @@ type SalesSummary = { status: 'disabled' } | {
   revenue_cents: number
   average_order_cents: number | null
   orders_by_hour?: { hour_start: string; paid_order_count: number }[]
+  order_peak?: { window_start: string; window_end: string; paid_order_count: number; threshold: number; active: boolean }
 }
+
+type OrderAlert = { order_id: number; type: 'payment_failed' | 'reservation_expired'; occurred_at: string }
 
 const countFormat = new Intl.NumberFormat('fr-FR')
 const fillFormat = new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 2 })
@@ -85,10 +88,11 @@ function valueOrNull<T>(result: PromiseSettledResult<T>) {
   return result.status === 'fulfilled' ? result.value : null
 }
 
-function Overview() {
+function Overview({ showOrderAlerts = false }: { showOrderAlerts?: boolean }) {
   const [data, setData] = useState<OverviewData | null>(null)
   const [stockAlerts, setStockAlerts] = useState<StockAlert[] | null>()
   const [sales, setSales] = useState<SalesSummary | null>()
+  const [orderAlerts, setOrderAlerts] = useState<OrderAlert[] | null>()
   const [refresh, setRefresh] = useState(0)
 
   useEffect(() => {
@@ -125,14 +129,17 @@ function Overview() {
     async function pollDashboard() {
       try {
         const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(6000)])
-        const [stockResult, salesResult] = await Promise.allSettled([
+        const [stockResult, salesResult, orderResult] = await Promise.allSettled([
           readJson<{ alerts: StockAlert[] }>('/analytics-api/v1/dashboard/summary', { signal }),
           readJson<SalesSummary>('/analytics-api/v1/dashboard/sales', { signal }),
+          showOrderAlerts ? readJson<{ data: OrderAlert[] }>('/orders-api/v1/order-alerts', { signal }) : Promise.resolve({ data: [] }),
         ])
         if (!controller.signal.aborted) {
           const alerts = valueOrNull(stockResult)?.alerts
           setStockAlerts(Array.isArray(alerts) ? alerts : null)
           setSales(valueOrNull(salesResult))
+          const recent = valueOrNull(orderResult)?.data
+          setOrderAlerts(Array.isArray(recent) ? recent : null)
         }
       } finally {
         if (!controller.signal.aborted) timer = window.setTimeout(pollDashboard, 5000)
@@ -144,7 +151,7 @@ function Overview() {
       controller.abort()
       window.clearTimeout(timer)
     }
-  }, [refresh])
+  }, [refresh, showOrderAlerts])
 
   const warehouses = data?.warehouses
   const alerts = warehouses?.filter((warehouse) => warehouse.status === 'SATURATION_PROCHE') ?? []
@@ -154,6 +161,7 @@ function Overview() {
     ? tracked.filter((product) => data?.availability?.get(product) === 0).length / tracked.length
     : null
   const hourlyOrders = sales?.status === 'ready' ? sales.orders_by_hour : undefined
+  const orderPeak = sales?.status === 'ready' ? sales.order_peak : undefined
   const maxHourlyOrders = Math.max(1, ...(hourlyOrders ?? []).map(({ paid_order_count }) => paid_order_count))
   const indicators = [
     ['Commandes enregistrées', data?.orders ?? null],
@@ -252,6 +260,21 @@ function Overview() {
           ) : <p>Aucune commande payée aujourd’hui.</p>}
         </section>
       )}
+
+      {showOrderAlerts && <section className="panel" aria-labelledby="checkout-alerts-heading" aria-live="polite">
+        <h2 id="checkout-alerts-heading">Alertes de commande</h2>
+        {orderPeak?.active && <p><strong>Pic de commandes payées</strong> · {orderPeak.paid_order_count} dans la fenêtre courante (seuil {orderPeak.threshold}).</p>}
+        {orderAlerts === undefined ? <p>Chargement des alertes…</p> : orderAlerts === null ? (
+          <p>Alertes de commande indisponibles.</p>
+        ) : orderAlerts.length === 0 && !orderPeak?.active ? <p>Aucune alerte récente.</p> : (
+          orderAlerts.length > 0 && <ul>{orderAlerts.map((alert) => (
+            <li key={alert.order_id}>
+              {alert.type === 'payment_failed' ? 'Paiement refusé' : 'Réservation expirée'} · commande #{alert.order_id} ·{' '}
+              <time dateTime={alert.occurred_at}>{new Date(alert.occurred_at).toLocaleTimeString('fr-FR')}</time>
+            </li>
+          ))}</ul>
+        )}
+      </section>}
 
       <section className="panel" aria-labelledby="stock-alerts-heading" aria-live="polite">
         <h2 id="stock-alerts-heading">Alertes de stock critique</h2>

@@ -250,7 +250,7 @@ function App({ session, onLogout }: { session?: MarketSession; onLogout?: () => 
       {/* CONTENU PRINCIPAL */}
       <main className="content">
         {activePage === 'overview' ? (
-          <Overview />
+          <Overview showOrderAlerts={!!session} />
         ) : activePage === 'catalog' ? (
           // PAGE CATALOGUE - MongoDB / GraphQL
           <Catalog canWrite={!session || hasRole('admin', 'catalog_manager')} />

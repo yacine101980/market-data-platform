@@ -11,12 +11,25 @@ class DailySalesTest(unittest.TestCase):
     timezone = ZoneInfo("Europe/Paris")
     day = date(2026, 3, 29)
 
-    def summary(self, rows):
+    def summary(self, rows, peak_window=None):
         batches = [pa.RecordBatch.from_pylist([
             {"order_id": order, "paid_at_utc": datetime.fromisoformat(paid_at), "total_cents": total}
             for order, paid_at, total in rows
         ])] if rows else []
-        return daily_sales(batches, self.day, self.timezone)
+        return daily_sales(batches, self.day, self.timezone, peak_window)
+
+    def test_peak_counts_unique_orders_inside_the_window(self):
+        start = datetime.fromisoformat("2026-03-29T21:59:00+00:00")
+        end = datetime.fromisoformat("2026-03-29T22:04:00+00:00")
+        repeated = (2, "2026-03-29T21:59:30+00:00", 800)
+        result = self.summary([
+            (1, "2026-03-29T21:58:59+00:00", 700), repeated, repeated,
+            (3, "2026-03-29T22:00:00+00:00", 900), (4, "2026-03-29T22:04:00+00:00", 1000),
+        ], (start, end, 2))
+        self.assertEqual(result["order_peak"]["paid_order_count"], 2)
+        self.assertTrue(result["order_peak"]["active"])
+        self.assertEqual(result["revenue_cents"], 1500)
+        self.assertFalse(self.summary([repeated, repeated], (start, end, 2))["order_peak"]["active"])
 
     def test_replays_and_conflicts_across_business_days(self):
         paid = (1, "2026-03-29T21:59:00+00:00", 1200)

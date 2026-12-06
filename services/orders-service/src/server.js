@@ -3,7 +3,7 @@
 const http = require('node:http');
 const { poolFor } = require('../shared/pool');
 const { error, send, json, internal, positiveInt, failure } = require('../shared/http');
-const { createOrder, choosePayment, advanceCheckout, ordersView, health } = require('./checkout');
+const { createOrder, choosePayment, advanceCheckout, ordersView, health, recentAlerts } = require('./checkout');
 const { traced } = require('../shared/telemetry');
 
 const service = 'orders-service';
@@ -33,6 +33,7 @@ const server = http.createServer(traced(service, async (req, res) => {
       return send(res, 200, { service, count: rows.length, data: rows });
     }
     if (req.method === 'GET' && path === '/internal/health') return send(res, 200, await health(pool));
+    if (req.method === 'GET' && path === '/v1/order-alerts') return send(res, 200, { data: await recentAlerts(pool) });
     if (req.method === 'GET' && path === '/v1/orders') return send(res, 200, { data: await ordersView(pool) });
     if (req.method === 'POST' && path === '/v1/orders') {
       const id = await createOrder(pool, await json(req), actor(req));

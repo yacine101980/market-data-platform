@@ -82,7 +82,7 @@ python scripts/lakehouse_governance.py analytics-policy --bucket market-lakehous
 
 La lecture et le listage sont limités à `silver/stock_events`, journal Delta compris. Ajouter `--include-sales` pour autoriser aussi `sales/paid_orders`. Une personne administrant SILO peut créer la politique avec `mcli admin policy create` et l’attacher au compte de service dédié avec `mcli admin policy attach`. Renseigner les identifiants de ce compte dans `ANALYTICS_S3_ACCESS_KEY` et `ANALYTICS_S3_SECRET_KEY` via le `.env` local ignoré par Git ou via le gestionnaire de secrets de l’environnement.
 
-Avec les données fictives du laboratoire, `GET /v1/dashboard/summary` a lu Silver Delta avec le compte dédié. Les essais de lecture de Raw, de listage à la racine du bucket et d’écriture dans Silver ont été refusés. La lecture Ventes avec ce compte est à vérifier dans une recette contenant la table `paid_orders`.
+Avec les données fictives du laboratoire, `GET /v1/dashboard/summary` a lu Silver Stock avec le compte dédié. Les essais de lecture de Raw, de listage à la racine du bucket et d’écriture dans Silver ont été refusés. La recette intégrée a aussi vérifié la lecture de Ventes avec `--include-sales` et le refus de Raw.
 
 ### Inventaire avant une décision de rétention
 

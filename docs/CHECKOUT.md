@@ -14,18 +14,22 @@ La commande tient sur une ligne sous PowerShell, Bash et Zsh.
 docker compose --env-file .env -p market-checkout --profile streaming -f docker-compose.yml -f compose.microservices.yml -f compose.streaming.yml -f compose.outbox.yml -f compose.lakehouse.yml -f compose.spark.yml -f compose.analytics.yml -f compose.checkout.yml up -d --build gateway spark-stream orders-outbox-worker inventory-outbox-worker
 ```
 
-Une base neuve exécute `032_market_checkout.sql` automatiquement. Pour une base existante déjà migrée pour le Lot A, démarrer `postgres` avec le même projet et les mêmes fichiers Compose, puis exécuter la migration. Elle est rejouable et conserve les données existantes.
+Une base neuve exécute `032_market_checkout.sql` et `033_checkout_alerts.sql` automatiquement. Pour une base existante déjà migrée pour le Lot A, démarrer `postgres` avec le même projet et les mêmes fichiers Compose, puis exécuter ces migrations dans cet ordre. Elles sont rejouables et conservent les données existantes.
 
 PowerShell
 
 ```powershell
 Get-Content -Raw database/postgres/init/032_market_checkout.sql | docker compose --env-file .env -p market-checkout -f docker-compose.yml exec -T postgres psql -U postgres -d market_db -v ON_ERROR_STOP=1
+if ($LASTEXITCODE -ne 0) { throw 'Échec de la migration 032.' }
+Get-Content -Raw database/postgres/init/033_checkout_alerts.sql | docker compose --env-file .env -p market-checkout -f docker-compose.yml exec -T postgres psql -U postgres -d market_db -v ON_ERROR_STOP=1
+if ($LASTEXITCODE -ne 0) { throw 'Échec de la migration 033.' }
 ```
 
 Bash ou Zsh
 
 ```sh
-docker compose --env-file .env -p market-checkout -f docker-compose.yml exec -T postgres psql -U postgres -d market_db -v ON_ERROR_STOP=1 < database/postgres/init/032_market_checkout.sql
+docker compose --env-file .env -p market-checkout -f docker-compose.yml exec -T postgres psql -U postgres -d market_db -v ON_ERROR_STOP=1 < database/postgres/init/032_market_checkout.sql &&
+  docker compose --env-file .env -p market-checkout -f docker-compose.yml exec -T postgres psql -U postgres -d market_db -v ON_ERROR_STOP=1 < database/postgres/init/033_checkout_alerts.sql
 ```
 
 Sur un hôte à mémoire limitée, les variables `SPARK_STREAM_DRIVER_MEMORY=512m` et `SPARK_STREAM_THREADS=1` permettent de réduire les ressources du pilote. Lorsque le calcul Gold n’est pas requis pour une répétition ciblée, `STOCK_WINDOW_METRICS_ENABLED=false` laisse les flux Raw Stock, Silver Stock et Ventes actifs. `MARKET_KAFKA_HEAP_OPTS` et `MARKET_GRAFANA_MEMORY` règlent aussi la consommation de leurs conteneurs. Prévoir davantage de mémoire pour faire tourner également Gold et les autres projets Docker.
@@ -53,6 +57,19 @@ Le profil publie uniquement le port de la passerelle par défaut. Les écritures
 Utiliser un [compte SILO dédié à Analytics](data-model/LAKEHOUSE.md#compte-de-lecture-analytics) avec l’option `--include-sales` pour la recette commune. Renseigner ses identifiants dans `ANALYTICS_S3_ACCESS_KEY` et `ANALYTICS_S3_SECRET_KEY`, puis recréer uniquement `analytics-service`. Le compte lit `silver/stock_events` et `sales/paid_orders` sous le préfixe de recette.
 
 Le [contrat OpenAPI de la recette](contracts/checkout-v1.openapi.yml) décrit la connexion, la sécurité, les commandes et la décision de règlement.
+
+## Vérifier les alertes métier et les quotas
+
+La Vue d’ensemble liste les refus de paiement compensés et les réservations expirées de la dernière heure, avec l’identifiant de commande et l’heure de compensation. À l’expiration, une commande en attente de règlement passe en compensation et le stock est restitué. Le signal porte sur une réservation impayée. Un panier de navigation avant création de commande relève d’une instrumentation distincte.
+
+Le délai de réservation est réglé par `CHECKOUT_RESERVATION_TTL_SECONDS`, à 1 800 secondes par défaut. Le pic porte sur les commandes payées uniques de la fenêtre UTC courante, lues dans Delta. Les réglages initiaux sont `SALES_PEAK_WINDOW_MINUTES=5` et `SALES_PEAK_THRESHOLD=10`. Ces valeurs et le libellé de la réservation expirée font partie de la revue métier.
+
+Dans un laboratoire dédié, appliquer `CHECKOUT_RESERVATION_TTL_SECONDS=35`, `SALES_PEAK_WINDOW_MINUTES=15` et `SALES_PEAK_THRESHOLD=1`. Fournir un compte `admin` de test dans le même JSON local que les comptes `cashier` et `analyst`. Le premier test crée et archive son propre article fictif. Le test de quotas utilise une Gateway de recette fraîchement redémarrée, au repos pendant le contrôle.
+
+```text
+python scripts/smoke_closure.py --credentials /chemin/prive/accounts.json --expiry 35
+python scripts/smoke_closure.py --credentials /chemin/prive/accounts.json --only-quotas
+```
 
 ## Démarrer la supervision
 

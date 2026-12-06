@@ -12,6 +12,8 @@ const catalogue = process.env.CATALOG_URL || 'http://catalog-service:3000';
 const pendingStages = "('RESERVING','SETTLING','COMPENSATING')";
 const stockCircuit = circuit();
 const paymentCircuit = circuit();
+const reservationTtl = positiveInt(Number(process.env.CHECKOUT_RESERVATION_TTL_SECONDS || 1800),
+  'CHECKOUT_RESERVATION_TTL_SECONDS', 86400);
 
 async function post(origin, path, body) {
   const headers = { 'Content-Type': 'application/json', ...traceHeaders() };
@@ -95,7 +97,8 @@ async function createOrder(pool, body, operator) {
 async function choosePayment(pool, id, decision, operator) {
   if (!['APPROVED', 'REJECTED'].includes(decision)) throw error(400, 'Décision inconnue.');
   const changed = await pool.query(`UPDATE orders.checkout SET decision = $2, payment_operator_id = $3,
-    stage = 'SETTLING', next_attempt_at = now() WHERE order_id = $1 AND stage = 'AWAITING_PAYMENT'`, [id, decision, operator]);
+    stage = 'SETTLING', next_attempt_at = now() WHERE order_id = $1 AND stage = 'AWAITING_PAYMENT'
+    AND reservation_expires_at > statement_timestamp()`, [id, decision, operator]);
   if (changed.rowCount) return;
   const { rows } = await pool.query('SELECT decision FROM orders.checkout WHERE order_id = $1', [id]);
   if (!rows.length) throw error(404, 'Commande inconnue.');
@@ -121,7 +124,14 @@ async function reserve(db, task) {
     if (issue.status !== 409) throw issue;
     next = 'COMPENSATING';
   }
-  await db.query('UPDATE orders.checkout SET stage = $2, last_error = NULL WHERE order_id = $1', [order_id, next]);
+  await db.query(`UPDATE orders.checkout SET stage = $2, last_error = NULL,
+    reservation_expires_at = CASE WHEN $2 = 'AWAITING_PAYMENT' THEN clock_timestamp() + $3::integer * interval '1 second' END
+    WHERE order_id = $1`, [order_id, next, reservationTtl]);
+}
+
+async function expireReservation(db, task) {
+  await db.query(`UPDATE orders.checkout SET stage = 'COMPENSATING', closed_reason = 'reservation_expired',
+    next_attempt_at = now() WHERE order_id = $1`, [task.order_id]);
 }
 
 async function compensate(db, task) {
@@ -134,7 +144,9 @@ async function compensate(db, task) {
   }
   const status = task.decision === 'REJECTED' ? 'PAYMENT_FAILED' : 'CANCELLED';
   await db.query('UPDATE orders.orders SET status = $2 WHERE id = $1', [task.order_id, status]);
-  await db.query("UPDATE orders.checkout SET stage = 'DONE', last_error = NULL WHERE order_id = $1", [task.order_id]);
+  await db.query(`UPDATE orders.checkout SET stage = 'DONE', last_error = NULL, closed_at = clock_timestamp(),
+    closed_reason = CASE WHEN decision = 'REJECTED' THEN 'payment_failed' ELSE closed_reason END
+    WHERE order_id = $1`, [task.order_id]);
 }
 
 async function settle(db, task) {
@@ -158,15 +170,17 @@ async function settle(db, task) {
   await db.query("UPDATE orders.checkout SET stage = 'DONE', last_error = NULL WHERE order_id = $1", [order_id]);
 }
 
-const handlers = { RESERVING: reserve, COMPENSATING: compensate, SETTLING: settle };
+const handlers = { RESERVING: reserve, COMPENSATING: compensate, SETTLING: settle, AWAITING_PAYMENT: expireReservation };
 
 async function advanceCheckout(pool) {
   let task;
   try {
     return await transaction(pool, async (db) => {
       const result = await db.query(`SELECT c.*, o.total_cents FROM orders.checkout c JOIN orders.orders o ON o.id = c.order_id
-        WHERE c.stage IN ${pendingStages} AND next_attempt_at <= now()
-        ORDER BY next_attempt_at, order_id LIMIT 1 FOR UPDATE OF c SKIP LOCKED`);
+        WHERE (c.stage IN ${pendingStages} AND next_attempt_at <= now())
+           OR (c.stage = 'AWAITING_PAYMENT' AND reservation_expires_at <= now() AND next_attempt_at <= now())
+        ORDER BY CASE WHEN c.stage = 'AWAITING_PAYMENT' THEN reservation_expires_at ELSE next_attempt_at END,
+          order_id LIMIT 1 FOR UPDATE OF c SKIP LOCKED`);
       task = result.rows[0];
       if (!task) return false;
       await handlers[task.stage](db, task);
@@ -184,7 +198,7 @@ async function advanceCheckout(pool) {
 
 async function ordersView(pool, id = null) {
   const result = await pool.query(`SELECT o.id, o.customer_id, o.status, o.total_cents, o.created_at,
-    c.stage, c.decision, c.last_error, c.request->'warehouse_id' AS warehouse_id,
+    c.stage, c.decision, c.last_error, c.reservation_expires_at, c.closed_reason, c.request->'warehouse_id' AS warehouse_id,
     COALESCE((SELECT jsonb_agg(jsonb_build_object('product_id', i.product_id, 'quantity', i.quantity,
       'unit_price_cents', i.unit_price_cents) ORDER BY i.product_id) FROM orders.order_items i WHERE i.order_id = o.id), '[]') AS items
     FROM orders.orders o LEFT JOIN orders.checkout c ON c.order_id = o.id
@@ -201,4 +215,11 @@ async function health(pool) {
   return { ...rows[0], circuits: { stock: stockCircuit.status(), payment: paymentCircuit.status() } };
 }
 
-module.exports = { createOrder, choosePayment, advanceCheckout, ordersView, health };
+async function recentAlerts(pool) {
+  const { rows } = await pool.query(`SELECT order_id, closed_reason AS type, closed_at AS occurred_at
+    FROM orders.checkout WHERE stage = 'DONE' AND closed_reason IS NOT NULL AND closed_at >= now() - interval '1 hour'
+    ORDER BY closed_at DESC, order_id DESC LIMIT 25`);
+  return rows;
+}
+
+module.exports = { createOrder, choosePayment, advanceCheckout, ordersView, health, recentAlerts };

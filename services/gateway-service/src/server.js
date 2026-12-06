@@ -40,6 +40,7 @@ const actorLimits = new Map();
 
 const routes = [
   { method: 'GET', path: /^\/orders-api\/summary$/, target: orders, prefix: '/orders-api', roles: appRoles, name: 'commandes.synthese' },
+  { method: 'GET', path: /^\/orders-api\/v1\/order-alerts$/, target: orders, prefix: '/orders-api', roles: appRoles, name: 'commandes.alertes' },
   { method: 'GET', path: /^\/orders-api\/customers$/, target: orders, prefix: '/orders-api', roles: cashier, name: 'commandes.clients' },
   { method: 'GET', path: /^\/orders-api\/v1\/orders(?:\/[1-9][0-9]{0,9})?$/, target: orders, prefix: '/orders-api', roles: orderReaders, name: 'commandes.lecture' },
   { method: 'POST', path: /^\/orders-api\/v1\/orders$/, target: orders, prefix: '/orders-api', roles: cashier, name: 'commandes.creation' },

@@ -6,7 +6,7 @@ type Client = { id: number; name: string }
 type Warehouse = { id: number; name: string }
 type Product = { product_id: number; name: string; price_cents: number }
 type Item = { product_id: number; quantity: number; unit_price_cents?: number }
-type Order = { id: number; customer_id: number; status: string; stage: string | null; total_cents: number; items: Item[]; last_error: string | null; created_at: string }
+type Order = { id: number; customer_id: number; status: string; stage: string | null; total_cents: number; items: Item[]; last_error: string | null; created_at: string; reservation_expires_at: string | null; closed_reason: string | null }
 type Payment = { status: string; operator_id: number; amount_cents: number }
 
 const euros = new Intl.NumberFormat('fr-FR', { style: 'currency', currency: 'EUR' })
@@ -158,12 +158,14 @@ export default function Orders({ canWrite }: { canWrite: boolean }) {
     {order && <section className="panel" aria-live="polite">
       <h2>Commande #{order.id}</h2>
       <p>{statuses[order.stage === 'DONE' ? order.status : order.stage ?? order.status] ?? order.status} · {euros.format(order.total_cents / 100)}</p>
+      {order.stage === 'DONE' && order.closed_reason === 'reservation_expired' && <p>Réservation expirée. Le stock a été restitué.</p>}
       <ul>{order.items.map((item) => <li key={item.product_id}>
         {item.quantity} × {products.find(({ product_id }) => product_id === item.product_id)?.name ?? `Article ${item.product_id}`}
       </li>)}</ul>
       {order.last_error && <p>Le service reprendra le traitement automatiquement.</p>}
       {payment && <p>Règlement enregistré · opérateur nº {payment.operator_id}</p>}
       {canWrite && order.stage === 'AWAITING_PAYMENT' && <div className="catalog-actions">
+        {order.reservation_expires_at && <p>Réservation jusqu’au {dates.format(new Date(order.reservation_expires_at))}.</p>}
         <button type="button" disabled={busy} onClick={() => void decide(order.id, 'APPROVED')}>Confirmer l’encaissement</button>
         <button type="button" disabled={busy} className="catalog-danger" onClick={() => void decide(order.id, 'REJECTED')}>Refuser le paiement</button>
       </div>}

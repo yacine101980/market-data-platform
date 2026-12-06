@@ -31,6 +31,7 @@ services:
       MARKET_INTERNAL_TOKEN: ${MARKET_INTERNAL_TOKEN:?Definir MARKET_INTERNAL_TOKEN dans .env}
       MARKET_STOCK_SAGA_TOKEN: ${MARKET_STOCK_SAGA_TOKEN:?Definir MARKET_STOCK_SAGA_TOKEN dans .env}
       MARKET_PAYMENT_TOKEN: ${MARKET_PAYMENT_TOKEN:?Definir MARKET_PAYMENT_TOKEN dans .env}
+      CHECKOUT_RESERVATION_TTL_SECONDS: ${CHECKOUT_RESERVATION_TTL_SECONDS:-1800}
   payments-service:
     ports: !reset []
     environment:
@@ -51,6 +52,8 @@ services:
     ports: !reset []
     environment:
       SALES_EVENTS_TOPIC: ${SALES_EVENTS_TOPIC:-orders.paid}
+      SALES_PEAK_THRESHOLD: ${SALES_PEAK_THRESHOLD:-10}
+      SALES_PEAK_WINDOW_MINUTES: ${SALES_PEAK_WINDOW_MINUTES:-5}
   postgres:
     ports: !reset []
   pgadmin:
