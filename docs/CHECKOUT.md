@@ -34,6 +34,8 @@ docker compose --env-file .env -p market-checkout -f docker-compose.yml exec -T 
 
 Sur un hôte à mémoire limitée, les variables `SPARK_STREAM_DRIVER_MEMORY=512m` et `SPARK_STREAM_THREADS=1` permettent de réduire les ressources du pilote. Lorsque le calcul Gold n’est pas requis pour une répétition ciblée, `STOCK_WINDOW_METRICS_ENABLED=false` laisse les flux Raw Stock, Silver Stock et Ventes actifs. `MARKET_KAFKA_HEAP_OPTS` et `MARKET_GRAFANA_MEMORY` règlent aussi la consommation de leurs conteneurs. Prévoir davantage de mémoire pour faire tourner également Gold et les autres projets Docker.
 
+Le profil associe Spark 4.1.3, son connecteur Kafka 4.1.3 et l’artefact Delta Lake 4.4.0 destiné à Spark 4.1. Delta 4.1.0 pouvait échouer lors de la relecture de fichiers Parquet par Gold. Pour vérifier ce chemin, relancer le profil sur un checkpoint de recette existant puis relever les versions Gold et le résultat des ventes. [Correctif Delta Lake](https://github.com/delta-io/delta/issues/6867) · [Delta Lake 4.4.0](https://github.com/delta-io/delta/releases/tag/v4.4.0)
+
 ## Créer les comptes de recette
 
 Créer le compte de l’opérateur depuis le terminal d’un administrateur du projet. Les valeurs sont lues en entrée standard. Cette commande locale Python demande un mot de passe sans l’afficher.
