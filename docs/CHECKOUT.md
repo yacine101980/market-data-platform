@@ -63,6 +63,12 @@ Utiliser un [compte SILO dédié à Analytics](data-model/LAKEHOUSE.md#compte-de
 
 Le [contrat OpenAPI de la recette](contracts/checkout-v1.openapi.yml) décrit la connexion, la sécurité, les commandes et la décision de règlement.
 
+## Ajuster le stock depuis Logistique
+
+Les rôles Administrateur, Logisticien et Gestionnaire Catalogue peuvent ouvrir **Ajuster le stock**. Sélectionner un produit actif et un entrepôt, choisir l’ajout ou le retrait, puis vérifier la quantité après enregistrement. Un ajout peut créer la position de stock initiale et le service refuse un retrait supérieur au stock disponible.
+
+Si le résultat d’un envoi reste incertain, utiliser **Réessayer le même mouvement**. Le service reconnaît la demande déjà enregistrée. Le rôle Analyste peut consulter les quantités et les alertes en lecture seule. La session affiche son rôle à côté du bouton de déconnexion.
+
 ## Vérifier les alertes métier et les quotas
 
 La Vue d’ensemble liste les refus de paiement compensés et les réservations expirées de la dernière heure, avec l’identifiant de commande et l’heure de compensation. À l’expiration, une commande en attente de règlement passe en compensation et le stock est restitué. La Vue d’ensemble affiche aussi **Panier abandonné** pour les paniers de saisie auxquels un opérateur a ajouté un article puis quitté le formulaire sans envoyer de commande. Le signal est déclenché après l’arrêt des battements du formulaire. Il ne crée ni commande ni réservation. Le brouillon conserve une référence aléatoire et un opérateur interne pendant la saisie. À la conversion ou à l’expiration, il efface le lien avec l’opérateur. Les articles et le client restent dans le formulaire jusqu’à la création de commande.

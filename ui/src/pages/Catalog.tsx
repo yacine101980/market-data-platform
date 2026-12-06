@@ -772,7 +772,7 @@ export default function Catalog({ canWrite = true }: { canWrite?: boolean }) {
                   <th>Prix</th>
                   <th>Stock disponible</th>
                   <th>Statut</th>
-                  <th>Actions</th>
+                  {canWrite && <th>Actions</th>}
                 </tr>
               </thead>
 
@@ -806,8 +806,8 @@ export default function Catalog({ canWrite = true }: { canWrite?: boolean }) {
                       </span>
                     </td>
 
-                    <td>
-                      {canWrite && <div className="catalog-row-actions">
+                    {canWrite && <td>
+                      <div className="catalog-row-actions">
                         <button
                           type="button"
                           className="catalog-secondary"
@@ -825,8 +825,8 @@ export default function Catalog({ canWrite = true }: { canWrite?: boolean }) {
                         >
                           Archiver
                         </button>
-                      </div>}
-                    </td>
+                      </div>
+                    </td>}
                   </tr>
                 ))}
               </tbody>
