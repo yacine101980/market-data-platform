@@ -33,6 +33,10 @@ jobs:
       - name: Tester les outils Lakehouse
         run: python3 -m unittest discover -s scripts -p 'test_*.py'
 
+      - name: Tester Commandes, Paiement, Saga, Auth et Gateway
+        # Tests unitaires + intégration sur une base PostgreSQL 17 jetable initialisée par les scripts du dépôt.
+        run: python3 scripts/test_services.py
+
       - name: Valider les configurations Compose
         env:
           MINIO_ROOT_PASSWORD: market-ci-example-only
