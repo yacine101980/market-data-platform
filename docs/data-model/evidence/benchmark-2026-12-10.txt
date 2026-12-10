@@ -1,0 +1,270 @@
+Mesures volet 1 · 2026-12-10 19:01 UTC · 1000000 commandes · 200000 produits
+========================================================================
+POSTGRESQL · orders
+========================================================================
+
+#### Volume genere
+ commandes | clients |     du     |     au     | taille 
+-----------+---------+------------+------------+--------
+   1000000 |   50000 | 2025-01-01 | 2026-12-31 | 83 MB
+(1 row)
+
+
+#### Q1 AVANT index : 20 dernieres commandes du client 4242
+                                    QUERY PLAN                                     
+-----------------------------------------------------------------------------------
+ Limit (actual time=68.088..68.094 rows=16 loops=1)
+   Buffers: shared hit=7936
+   ->  Sort (actual time=68.086..68.089 rows=16 loops=1)
+         Sort Key: created_at DESC
+         Sort Method: quicksort  Memory: 26kB
+         Buffers: shared hit=7936
+         ->  Seq Scan on orders_plain (actual time=10.045..68.029 rows=16 loops=1)
+               Filter: (customer_id = 4242)
+               Rows Removed by Filter: 999984
+               Buffers: shared hit=7936
+ Planning Time: 0.077 ms
+ Execution Time: 68.116 ms
+(12 rows)
+
+
+#### Q1 APRES index (customer_id, created_at DESC)
+                                                  QUERY PLAN                                                  
+--------------------------------------------------------------------------------------------------------------
+ Limit (actual time=0.012..0.028 rows=16 loops=1)
+   Buffers: shared hit=19
+   ->  Index Scan using idx_bench_customer_created on orders_plain (actual time=0.011..0.026 rows=16 loops=1)
+         Index Cond: (customer_id = 4242)
+         Buffers: shared hit=19
+ Planning Time: 0.074 ms
+ Execution Time: 0.042 ms
+(7 rows)
+
+
+#### Q2 table monolithique SANS index sur created_at
+                                                                                       QUERY PLAN                                                                                       
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Aggregate (actual time=85.668..85.669 rows=1 loops=1)
+   Buffers: shared hit=7936
+   ->  Seq Scan on orders_plain (actual time=0.016..84.335 rows=18062 loops=1)
+         Filter: ((created_at >= '2026-03-01 00:00:00+00'::timestamp with time zone) AND (created_at < '2026-04-01 00:00:00+00'::timestamp with time zone) AND (status = 'PAID'::text))
+         Rows Removed by Filter: 981938
+         Buffers: shared hit=7936
+ Planning Time: 0.090 ms
+ Execution Time: 85.696 ms
+(8 rows)
+
+
+#### Q2 table monolithique AVEC index sur created_at
+                                                                              QUERY PLAN                                                                              
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Aggregate (actual time=51.855..51.859 rows=1 loops=1)
+   Buffers: shared hit=8006
+   ->  Bitmap Heap Scan on orders_plain (actual time=10.572..49.387 rows=18062 loops=1)
+         Recheck Cond: ((created_at >= '2026-03-01 00:00:00+00'::timestamp with time zone) AND (created_at < '2026-04-01 00:00:00+00'::timestamp with time zone))
+         Filter: (status = 'PAID'::text)
+         Rows Removed by Filter: 24073
+         Heap Blocks: exact=7888
+         Buffers: shared hit=8006
+         ->  Bitmap Index Scan on idx_bench_created (actual time=7.420..7.421 rows=42135 loops=1)
+               Index Cond: ((created_at >= '2026-03-01 00:00:00+00'::timestamp with time zone) AND (created_at < '2026-04-01 00:00:00+00'::timestamp with time zone))
+               Buffers: shared hit=118
+ Planning Time: 0.219 ms
+ Execution Time: 51.929 ms
+(13 rows)
+
+ partitions_mensuelles 
+-----------------------
+                    24
+(1 row)
+
+
+#### Controle : meme contenu dans les deux tables
+  plain  | partitionnee | hors_partition 
+---------+--------------+----------------
+ 1000000 |      1000000 |              0
+(1 row)
+
+
+#### Q2 table PARTITIONNEE : une seule partition lue (partition pruning)
+                                                                                       QUERY PLAN                                                                                       
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Aggregate (actual time=9.670..9.672 rows=1 loops=1)
+   Buffers: shared hit=335
+   ->  Seq Scan on orders_part_2026_03 orders_part (actual time=0.037..8.233 rows=18062 loops=1)
+         Filter: ((created_at >= '2026-03-01 00:00:00+00'::timestamp with time zone) AND (created_at < '2026-04-01 00:00:00+00'::timestamp with time zone) AND (status = 'PAID'::text))
+         Rows Removed by Filter: 24073
+         Buffers: shared hit=335
+ Planning Time: 0.652 ms
+ Execution Time: 9.725 ms
+(8 rows)
+
+
+#### Q1 table PARTITIONNEE sans filtre de date : toutes les partitions sont visitees
+                                                                         QUERY PLAN                                                                          
+-------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Limit (actual time=0.273..0.300 rows=16 loops=1)
+   Buffers: shared hit=66
+   ->  Merge Append (actual time=0.271..0.295 rows=16 loops=1)
+         Sort Key: orders_part.created_at DESC
+         Buffers: shared hit=66
+         ->  Index Scan using orders_part_2025_01_customer_id_created_at_idx on orders_part_2025_01 orders_part_1 (actual time=0.028..0.029 rows=1 loops=1)
+               Index Cond: (customer_id = 4242)
+               Buffers: shared hit=3
+         ->  Index Scan using orders_part_2025_02_customer_id_created_at_idx on orders_part_2025_02 orders_part_2 (actual time=0.009..0.010 rows=0 loops=1)
+               Index Cond: (customer_id = 4242)
+               Buffers: shared hit=2
+         ->  Index Scan using orders_part_2025_03_customer_id_created_at_idx on orders_part_2025_03 orders_part_3 (actual time=0.006..0.006 rows=0 loops=1)
+               Index Cond: (customer_id = 4242)
+               Buffers: shared hit=2
+         ->  Index Scan using orders_part_2025_04_customer_id_created_at_idx on orders_part_2025_04 orders_part_4 (actual time=0.009..0.010 rows=1 loops=1)
+               Index Cond: (customer_id = 4242)
+               Buffers: shared hit=3
+         ->  Index Scan using orders_part_2025_05_customer_id_created_at_idx on orders_part_2025_05 orders_part_5 (actual time=0.006..0.006 rows=0 loops=1)
+               Index Cond: (customer_id = 4242)
+               Buffers: shared hit=2
+         ->  Index Scan using orders_part_2025_06_customer_id_created_at_idx on orders_part_2025_06 orders_part_6 (actual time=0.006..0.006 rows=0 loops=1)
+               Index Cond: (customer_id = 4242)
+               Buffers: shared hit=2
+         ->  Index Scan using orders_part_2025_07_customer_id_created_at_idx on orders_part_2025_07 orders_part_7 (actual time=0.009..0.012 rows=2 loops=1)
+               Index Cond: (customer_id = 4242)
+               Buffers: shared hit=4
+         ->  Index Scan using orders_part_2025_08_customer_id_created_at_idx on orders_part_2025_08 orders_part_8 (actual time=0.009..0.010 rows=1 loops=1)
+               Index Cond: (customer_id = 4242)
+               Buffers: shared hit=3
+         ->  Index Scan using orders_part_2025_09_customer_id_created_at_idx on orders_part_2025_09 orders_part_9 (actual time=0.007..0.007 rows=0 loops=1)
+               Index Cond: (customer_id = 4242)
+               Buffers: shared hit=2
+         ->  Index Scan using orders_part_2025_10_customer_id_created_at_idx on orders_part_2025_10 orders_part_10 (actual time=0.010..0.010 rows=0 loops=1)
+               Index Cond: (customer_id = 4242)
+               Buffers: shared hit=2
+         ->  Index Scan using orders_part_2025_11_customer_id_created_at_idx on orders_part_2025_11 orders_part_11 (actual time=0.006..0.006 rows=0 loops=1)
+               Index Cond: (customer_id = 4242)
+               Buffers: shared hit=2
+         ->  Index Scan using orders_part_2025_12_customer_id_created_at_idx on orders_part_2025_12 orders_part_12 (actual time=0.006..0.006 rows=0 loops=1)
+               Index Cond: (customer_id = 4242)
+               Buffers: shared hit=2
+         ->  Index Scan using orders_part_2026_01_customer_id_created_at_idx on orders_part_2026_01 orders_part_13 (actual time=0.008..0.009 rows=1 loops=1)
+               Index Cond: (customer_id = 4242)
+               Buffers: shared hit=3
+         ->  Index Scan using orders_part_2026_02_customer_id_created_at_idx on orders_part_2026_02 orders_part_14 (actual time=0.006..0.006 rows=0 loops=1)
+               Index Cond: (customer_id = 4242)
+               Buffers: shared hit=2
+         ->  Index Scan using orders_part_2026_03_customer_id_created_at_idx on orders_part_2026_03 orders_part_15 (actual time=0.008..0.009 rows=1 loops=1)
+               Index Cond: (customer_id = 4242)
+               Buffers: shared hit=3
+         ->  Index Scan using orders_part_2026_04_customer_id_created_at_idx on orders_part_2026_04 orders_part_16 (actual time=0.008..0.011 rows=2 loops=1)
+               Index Cond: (customer_id = 4242)
+               Buffers: shared hit=4
+         ->  Index Scan using orders_part_2026_05_customer_id_created_at_idx on orders_part_2026_05 orders_part_17 (actual time=0.054..0.057 rows=2 loops=1)
+               Index Cond: (customer_id = 4242)
+               Buffers: shared hit=4
+         ->  Index Scan using orders_part_2026_06_customer_id_created_at_idx on orders_part_2026_06 orders_part_18 (actual time=0.013..0.016 rows=2 loops=1)
+               Index Cond: (customer_id = 4242)
+               Buffers: shared hit=4
+         ->  Index Scan using orders_part_2026_07_customer_id_created_at_idx on orders_part_2026_07 orders_part_19 (actual time=0.008..0.008 rows=0 loops=1)
+               Index Cond: (customer_id = 4242)
+               Buffers: shared hit=2
+         ->  Index Scan using orders_part_2026_08_customer_id_created_at_idx on orders_part_2026_08 orders_part_20 (actual time=0.007..0.007 rows=0 loops=1)
+               Index Cond: (customer_id = 4242)
+               Buffers: shared hit=2
+         ->  Index Scan using orders_part_2026_09_customer_id_created_at_idx on orders_part_2026_09 orders_part_21 (actual time=0.010..0.011 rows=1 loops=1)
+               Index Cond: (customer_id = 4242)
+               Buffers: shared hit=3
+         ->  Index Scan using orders_part_2026_10_customer_id_created_at_idx on orders_part_2026_10 orders_part_22 (actual time=0.007..0.007 rows=0 loops=1)
+               Index Cond: (customer_id = 4242)
+               Buffers: shared hit=2
+         ->  Index Scan using orders_part_2026_11_customer_id_created_at_idx on orders_part_2026_11 orders_part_23 (actual time=0.009..0.009 rows=1 loops=1)
+               Index Cond: (customer_id = 4242)
+               Buffers: shared hit=3
+         ->  Index Scan using orders_part_2026_12_customer_id_created_at_idx on orders_part_2026_12 orders_part_24 (actual time=0.010..0.011 rows=1 loops=1)
+               Index Cond: (customer_id = 4242)
+               Buffers: shared hit=3
+         ->  Index Scan using orders_part_default_customer_id_created_at_idx on orders_part_default orders_part_25 (actual time=0.006..0.006 rows=0 loops=1)
+               Index Cond: (customer_id = 4242)
+               Buffers: shared hit=2
+ Planning:
+   Buffers: shared hit=2
+ Planning Time: 1.266 ms
+ Execution Time: 0.448 ms
+(84 rows)
+
+
+#### Archivage de janvier 2025
+Time: 3266.111 ms (00:03.266)
+Time: 64.786 ms
+Time: 446.064 ms
+
+#### Taille des structures
+              objet               | taille 
+----------------------------------+--------
+ orders_plain (table + 3 index)   | 135 MB
+ orders_part (partitions + index) | 118 MB
+(2 rows)
+
+
+========================================================================
+MONGODB · catalog
+========================================================================
+#### Volume genere : 200000 produits, 8 categories
+
+#### AVANT index (seul _id existe)
+M0 liste des produits actifs (findAllActive)
+  plan              : COLLSCAN
+  documents lus     : 200000
+  cles d'index lues : 0
+  resultats         : 180062
+  duree             : 162 ms
+M1 filtre categorie + tri prix (pagination serveur envisagee)
+  plan              : SORT <- COLLSCAN
+  documents lus     : 200000
+  cles d'index lues : 0
+  resultats         : 20
+  duree             : 184 ms
+M2 lecture par product_id (appel du service Commandes)
+  plan              : COLLSCAN
+  documents lus     : 200000
+  cles d'index lues : 0
+  resultats         : 1
+  duree             : 140 ms
+M3 recherche "artisanal" par expression reguliere
+  plan              : COLLSCAN
+  documents lus     : 200000
+  cles d'index lues : 0
+  resultats         : 178
+  duree             : 281 ms
+
+#### APRES index de 01-catalog.js
+M0 liste des produits actifs (findAllActive)
+  plan              : COLLSCAN
+  documents lus     : 200000
+  cles d'index lues : 0
+  resultats         : 180062
+  duree             : 112 ms
+M1 filtre categorie + tri prix (pagination serveur envisagee)
+  plan              : SORT <- FETCH <- IXSCAN(category_status)
+  documents lus     : 22600
+  cles d'index lues : 22600
+  resultats         : 20
+  duree             : 50 ms
+M2 lecture par product_id (appel du service Commandes)
+  plan              : EXPRESS_IXSCAN(ux_product_id)
+  documents lus     : 1
+  cles d'index lues : 1
+  resultats         : 1
+  duree             : 3 ms
+M3 recherche "artisanal" par index texte ($text)
+  plan              : FETCH <- TEXT_MATCH(search_text) <- FETCH <- IXSCAN(search_text)
+  documents lus     : 400
+  cles d'index lues : 200
+  resultats         : 178
+  duree             : 4 ms
+
+#### PISTE : index compose incluant le tri (category, status, price_cents)
+M1 filtre categorie + tri prix (pagination serveur envisagee)
+  plan              : LIMIT <- FETCH <- IXSCAN(category_status_price)
+  documents lus     : 20
+  cles d'index lues : 20
+  resultats         : 20
+  duree             : 3 ms
+{ ok: 1, dropped: 'market_bench_catalog' }

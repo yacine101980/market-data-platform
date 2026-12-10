@@ -16,7 +16,9 @@
 3. Demonstration d'un `INSERT` invalide rejete par les contraintes.
 4. Demonstration d'un role incapable de consulter le schema voisin.
 5. Montrer un produit avec des attributs differents dans MongoDB.
-6. Realiser plus tard `EXPLAIN (ANALYZE, BUFFERS)` avec un volume suffisant de donnees, une strategie de sauvegarde/restauration et un ADR.
+6. Montrer les plans `EXPLAIN (ANALYZE, BUFFERS)` avant/apres index et le partitionnement mensuel sur 1 million de commandes : [MESURES.md](MESURES.md).
+7. Lancer le test de sauvegarde/restauration et sa contre-epreuve : [SAUVEGARDE.md](SAUVEGARDE.md).
+8. Choix et arbitrages : [ADR-001 PostgreSQL](../adr/ADR-001-postgresql.md), [ADR-002 MongoDB](../adr/ADR-002-mongodb.md).
 
 ## Choix de conception a justifier
 Le modele du professeur presente le minimum `stock` ; la table `stock_reservations` est un ajout justifie par la Saga et l'idempotence. Le professeur autorise l'adaptation argumentee.
