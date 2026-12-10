@@ -1,0 +1,13 @@
+{
+  "name": "market-services-tests",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Tests des services Node (Commandes, Paiement, Auth, Gateway). Les images Docker ne l'utilisent pas.",
+  "type": "commonjs",
+  "scripts": {
+    "test": "node --test --test-concurrency=1 test/*.test.js"
+  },
+  "devDependencies": {
+    "pg": "^8.13.3"
+  }
+}

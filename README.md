@@ -172,6 +172,8 @@ Les scripts dans `/docker-entrypoint-initdb.d/` ne se rejouent pas sur des volum
 
 Volet SQL/NoSQL : les mesures d'indexation et de partitionnement sont dans [docs/data-model/MESURES.md](docs/data-model/MESURES.md) (`python scripts/db_benchmark.py --env-file .env`), la sauvegarde et sa restauration testee dans [docs/data-model/SAUVEGARDE.md](docs/data-model/SAUVEGARDE.md) (`python scripts/db_backup_restore.py --env-file .env`), et les choix dans les ADR [001](docs/adr/ADR-001-postgresql.md) et [002](docs/adr/ADR-002-mongodb.md).
 
-Authentification et roles : JWT 15 min, renouvellement, matrice des droits et journal des refus dans [docs/SECURITE.md](docs/SECURITE.md), contrat [auth-v1](docs/contracts/auth-v1.openapi.yml). Tests : `node --test services/test/*.test.js` et recette `python scripts/smoke_auth.py --credentials <admin.json>`.
+Authentification et roles : JWT 15 min, renouvellement, matrice des droits et journal des refus dans [docs/SECURITE.md](docs/SECURITE.md), contrat [auth-v1](docs/contracts/auth-v1.openapi.yml). Recette : `python scripts/smoke_auth.py --credentials <admin.json>`.
+
+Tests des services Commandes, Paiement, Saga, Auth et Gateway (lances aussi par la CI) : `python scripts/test_services.py`. Le script demarre une base PostgreSQL jetable avec les scripts d'initialisation, execute les tests unitaires et d'integration (`services/test/`), puis la supprime. Sans Docker : `python scripts/test_services.py --unit-only`.
 
 Documents fournis : `Projet_final_Market (2).docx`, `Market.pptx`, `Market_decoupage_microservices.pptx`.

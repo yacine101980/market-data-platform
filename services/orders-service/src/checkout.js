@@ -230,4 +230,4 @@ async function recentAlerts(pool) {
   }));
 }
 
-module.exports = { createOrder, choosePayment, advanceCheckout, ordersView, health, recentAlerts };
+module.exports = { createOrder, choosePayment, advanceCheckout, ordersView, health, recentAlerts, parseOrder };
