@@ -27,16 +27,38 @@ async function verifyPassword(password, hash) {
   return !!parts && equalSecret(result.toString('hex'), parts[2]);
 }
 
-async function createAccount(pool, email, password, role) {
-  if (!email || typeof password !== 'string' || password.length < 14 || password.length > 128) {
-    throw new Error('Une adresse valide et un mot de passe de 14 à 128 caractères sont requis.');
+const knownRoles = ['admin', 'catalog_manager', 'analyst', 'logistics', 'service_account', 'cashier'];
+
+function roleList(value) {
+  const roles = [...new Set(Array.isArray(value) ? value : [value])];
+  if (!roles.length || roles.length > knownRoles.length || roles.some((role) => !knownRoles.includes(role))) {
+    throw Object.assign(new Error(`Rôles attendus parmi : ${knownRoles.join(', ')}.`), { status: 400 });
   }
+  return roles;
+}
+
+function checkPassword(password) {
+  if (typeof password !== 'string' || password.length < 14 || password.length > 128) {
+    throw Object.assign(new Error('Le mot de passe doit faire de 14 à 128 caractères.'), { status: 400 });
+  }
+}
+
+async function setRoles(db, userId, roles) {
+  const result = await db.query('SELECT id FROM auth.roles WHERE name = ANY($1::text[])', [roles]);
+  if (result.rowCount !== roles.length) throw Object.assign(new Error('Rôle inconnu.'), { status: 400 });
+  await db.query('DELETE FROM auth.user_roles WHERE user_id = $1', [userId]);
+  await db.query('INSERT INTO auth.user_roles (user_id, role_id) SELECT $1, unnest($2::int[])', [userId, result.rows.map((row) => row.id)]);
+}
+
+async function createAccount(pool, email, password, role) {
+  if (!email) throw Object.assign(new Error('Une adresse e-mail valide est requise.'), { status: 400 });
+  checkPassword(password);
+  const roles = roleList(role);
   const hash = await passwordHash(password);
-  await transaction(pool, async (db) => {
-    const result = await db.query('SELECT id FROM auth.roles WHERE name = $1', [role]);
-    if (!result.rowCount) throw new Error('Rôle inconnu.');
+  return transaction(pool, async (db) => {
     const user = await db.query('INSERT INTO auth.users (email, password_hash) VALUES ($1, $2) RETURNING id', [email, hash]);
-    await db.query('INSERT INTO auth.user_roles (user_id, role_id) VALUES ($1, $2)', [user.rows[0].id, result.rows[0].id]);
+    await setRoles(db, user.rows[0].id, roles);
+    return { id: user.rows[0].id, email, roles };
   });
 }
 
@@ -59,4 +81,4 @@ if (require.main === module) {
   })();
 }
 
-module.exports = { emailAddress, verifyPassword };
+module.exports = { emailAddress, verifyPassword, createAccount, setRoles, roleList, knownRoles };
