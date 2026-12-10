@@ -170,6 +170,6 @@ Les scripts dans `/docker-entrypoint-initdb.d/` ne se rejouent pas sur des volum
 
 ## Pour preparer le 18/20
 
-Ce kit pose le socle ; il ne termine pas le volet SQL/NoSQL. Il faudra ensuite produire de vraies mesures d'indexation (`EXPLAIN ANALYZE` avec donnees suffisantes), une sauvegarde/restauration testee, un arbitrage sur le partitionnement, les ADR completes, et les services Node.js.
+Volet SQL/NoSQL : les mesures d'indexation et de partitionnement sont dans [docs/data-model/MESURES.md](docs/data-model/MESURES.md) (`python scripts/db_benchmark.py --env-file .env`), la sauvegarde et sa restauration testee dans [docs/data-model/SAUVEGARDE.md](docs/data-model/SAUVEGARDE.md) (`python scripts/db_backup_restore.py --env-file .env`), et les choix dans les ADR [001](docs/adr/ADR-001-postgresql.md) et [002](docs/adr/ADR-002-mongodb.md).
 
 Documents fournis : `Projet_final_Market (2).docx`, `Market.pptx`, `Market_decoupage_microservices.pptx`.
