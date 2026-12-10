@@ -6,6 +6,7 @@ servers:
   - url: http://127.0.0.1:4180
 security:
   - MarketSession: []
+  - BearerAuth: []
 paths:
   /orders-api/v1/order-alerts:
     get:
@@ -188,6 +189,11 @@ components:
       in: cookie
       name: market_session
       description: JWT signé émis à la connexion, porté par un cookie HttpOnly et SameSite Strict.
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Même JWT pour les clients d'API, obtenu par POST /v1/auth/login (voir auth-v1.openapi.yml).
   parameters:
     OrderId:
       name: id

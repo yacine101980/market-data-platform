@@ -1,0 +1,222 @@
+openapi: 3.1.0
+info:
+  title: Market · Authentification et administration des rôles
+  version: 1.0.0
+  description: |
+    Contrat de l'authentification exposée par la passerelle. Le service Auth n'est joignable que par la passerelle.
+    Jeton d'accès JWT HS256 valable 15 minutes (`sub`, `roles`, `iat`, `exp`, `iss`, `aud`), jeton de renouvellement
+    opaque valable 8 heures, échangé à chaque usage (rotation). Réutiliser un jeton déjà échangé révoque toute la session.
+    Erreurs : 401 jeton absent, invalide ou expiré ; 403 rôle insuffisant. Chaque refus est journalisé par la passerelle.
+servers:
+  - url: http://127.0.0.1:4180
+security:
+  - BearerAuth: []
+  - MarketSession: []
+paths:
+  /v1/auth/login:
+    post:
+      summary: Se connecter (clients d'API)
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/Credentials'}
+      responses:
+        '200': {$ref: '#/components/responses/Grant'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '429': {description: Trop de tentatives (12 par minute et par adresse).}
+  /v1/auth/refresh:
+    post:
+      summary: Échanger un jeton de renouvellement contre un nouveau couple de jetons
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [refresh_token]
+              properties:
+                refresh_token: {type: string, pattern: '^[A-Za-z0-9_-]{43}$'}
+      responses:
+        '200': {$ref: '#/components/responses/Grant'}
+        '401': {description: Jeton inconnu, expiré, révoqué ou déjà utilisé (la session est alors révoquée).}
+  /v1/auth/logout:
+    post:
+      summary: Révoquer la session liée à un jeton de renouvellement
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [refresh_token]
+              properties:
+                refresh_token: {type: string}
+      responses:
+        '200': {description: Session révoquée.}
+  /v1/auth/me:
+    get:
+      summary: Identité et rôles portés par le jeton
+      responses:
+        '200':
+          description: Utilisateur authentifié.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Identity'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+  /session/login:
+    post:
+      summary: Se connecter depuis l'interface React (cookies HttpOnly)
+      description: Pose `market_session` (jeton d'accès) et `market_refresh` (renouvellement). La passerelle renouvelle le jeton d'accès sans intervention de l'interface. Le rôle service_account est refusé (403).
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/Credentials'}
+      responses:
+        '200':
+          description: Session ouverte.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Identity'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+  /session/logout:
+    post:
+      summary: Fermer la session de l'interface et révoquer son jeton de renouvellement
+      security: []
+      responses:
+        '200': {description: Cookies effacés.}
+  /v1/admin/users:
+    get:
+      summary: Lister les utilisateurs et leurs rôles (admin)
+      responses:
+        '200':
+          description: Utilisateurs.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id: {type: integer}
+                        email: {type: string, format: email}
+                        is_active: {type: boolean}
+                        created_at: {type: string, format: date-time}
+                        roles: {type: array, items: {$ref: '#/components/schemas/Role'}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+    post:
+      summary: Créer un utilisateur avec ses rôles (admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password, roles]
+              properties:
+                email: {type: string, format: email, maxLength: 254}
+                password: {type: string, minLength: 14, maxLength: 128}
+                roles: {type: array, minItems: 1, items: {$ref: '#/components/schemas/Role'}}
+      responses:
+        '201':
+          description: Utilisateur créé. Le mot de passe est stocké haché (scrypt).
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id: {type: integer}
+                  email: {type: string}
+                  roles: {type: array, items: {$ref: '#/components/schemas/Role'}}
+        '400': {description: Adresse, mot de passe ou rôle invalide.}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {description: Adresse déjà utilisée.}
+  /v1/admin/roles:
+    post:
+      summary: Attribuer les rôles d'un utilisateur (admin)
+      description: Remplace les rôles et révoque les jetons de renouvellement de l'utilisateur ; les nouveaux droits s'appliquent au plus tard à l'expiration du jeton d'accès.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [user_id, roles]
+              properties:
+                user_id: {type: integer, minimum: 1}
+                roles: {type: array, minItems: 1, items: {$ref: '#/components/schemas/Role'}}
+      responses:
+        '200': {description: Rôles attribués.}
+        '400': {description: Rôle inconnu.}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {description: Utilisateur inconnu.}
+        '409': {description: Un administrateur ne peut pas retirer son propre rôle admin.}
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: 'Jeton d''accès renvoyé par /v1/auth/login, envoyé dans « Authorization: Bearer <jeton> ».'
+    MarketSession:
+      type: apiKey
+      in: cookie
+      name: market_session
+      description: Même JWT, porté par un cookie HttpOnly et SameSite Strict pour l'interface React.
+  schemas:
+    Role:
+      type: string
+      enum: [admin, catalog_manager, analyst, logistics, cashier, service_account]
+    Credentials:
+      type: object
+      required: [email, password]
+      properties:
+        email: {type: string, format: email}
+        password: {type: string, maxLength: 128}
+    Identity:
+      type: object
+      required: [id, roles]
+      properties:
+        id: {type: integer}
+        roles: {type: array, items: {$ref: '#/components/schemas/Role'}}
+        exp: {type: integer, description: Expiration du jeton d'accès (secondes Unix).}
+  responses:
+    Grant:
+      description: Couple de jetons.
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [access_token, token_type, expires_in, refresh_token, refresh_expires_in, user]
+            properties:
+              access_token: {type: string}
+              token_type: {const: Bearer}
+              expires_in: {type: integer, example: 900}
+              refresh_token: {type: string}
+              refresh_expires_in: {type: integer, example: 28800}
+              user: {$ref: '#/components/schemas/Identity'}
+    Unauthorized:
+      description: Jeton absent (« Connexion requise. »), invalide (« Jeton invalide. ») ou expiré (« Jeton expiré. »).
+      headers:
+        WWW-Authenticate: {schema: {type: string}}
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              error: {type: string}
+    Forbidden:
+      description: Rôle insuffisant (« Accès refusé pour ce rôle. »).

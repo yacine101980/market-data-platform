@@ -2,12 +2,16 @@
 
 const http = require('node:http');
 const { createConnection } = require('node:net');
-const { randomUUID } = require('node:crypto');
+const { createHash, randomUUID } = require('node:crypto');
 const { readFile } = require('node:fs/promises');
 const path = require('node:path');
 const { parse, Kind } = require('graphql');
 const { error, send, json, failure } = require('../shared/http');
-const { verify, lifetimeSeconds } = require('../shared/session');
+const { inspect, lifetimeSeconds, refreshLifetimeSeconds } = require('../shared/session');
+const {
+  cashier, orderReaders, stockManagers, observers, catalogueManagers, appRoles, catalogueReaders, admins,
+  authorize, bearer, readCookie, denialLog,
+} = require('./access');
 const { traced, traceHeaders, traceId } = require('../shared/telemetry');
 const { formatMetrics } = require('./metrics');
 
@@ -19,6 +23,7 @@ if (!token || token.length < 32 || !secret || secret.length < 32 || token === se
 }
 
 const cookie = 'market_session';
+const refreshCookie = 'market_refresh';
 const secure = process.env.MARKET_COOKIE_SECURE === 'true';
 const orders = 'http://orders-service:3000';
 const payments = 'http://payments-service:3000';
@@ -27,15 +32,9 @@ const inventory = 'http://inventory-service:3000';
 const analytics = 'http://analytics-service:3000';
 const catalogue = 'http://catalog-service:3000';
 const publicDir = path.resolve(__dirname, '../public');
-const admin = 'admin';
-const cashier = [admin, 'cashier'];
-const orderReaders = [...cashier, 'analyst', 'logistics'];
-const stockManagers = [admin, 'logistics', 'catalog_manager'];
-const observers = [admin, 'analyst', 'logistics'];
-const catalogueManagers = [admin, 'catalog_manager'];
-const appRoles = [admin, 'cashier', 'analyst', 'logistics', 'catalog_manager'];
 const metrics = new Map();
 const loginLimits = new Map();
+const refreshLimits = new Map();
 const actorLimits = new Map();
 
 const routes = [
@@ -49,22 +48,62 @@ const routes = [
   { method: 'GET', path: /^\/payments-api\/v1\/payments\/[1-9][0-9]{0,9}$/, target: payments, prefix: '/payments-api', roles: cashier, name: 'paiements.lecture' },
   { method: 'GET', path: /^\/api\/(?:warehouses|stock|v1\/stock\/availability)$/, target: inventory, prefix: '/api', roles: appRoles, name: 'logistique.lecture' },
   { method: 'POST', path: /^\/api\/v1\/stock\/adjust$/, target: inventory, prefix: '/api', roles: stockManagers, name: 'logistique.ajustement' },
-  { method: 'POST', path: /^\/catalog-api\/graphql$/, target: catalogue, prefix: '/catalog-api', roles: appRoles, name: 'catalogue.graphql' },
+  { method: 'POST', path: /^\/catalog-api\/graphql$/, target: catalogue, prefix: '/catalog-api', roles: catalogueReaders, name: 'catalogue.graphql' },
   { method: 'GET', path: /^\/analytics-api\/v1\/dashboard\/(?:summary|sales)$/, target: analytics, prefix: '/analytics-api', roles: appRoles, name: 'analytics.lecture' },
+  { method: 'GET', path: /^\/v1\/admin\/users$/, target: auth, prefix: '/v1', upstreamPrefix: '/internal', roles: admins, name: 'admin.utilisateurs.lecture' },
+  { method: 'POST', path: /^\/v1\/admin\/users$/, target: auth, prefix: '/v1', upstreamPrefix: '/internal', roles: admins, name: 'admin.utilisateurs.creation' },
+  { method: 'POST', path: /^\/v1\/admin\/roles$/, target: auth, prefix: '/v1', upstreamPrefix: '/internal', roles: admins, name: 'admin.roles' },
 ];
 
-function authorize(user, roles) {
-  if (!user) throw error(401, 'Connexion requise.');
-  if (!roles.some((role) => user.roles.includes(role))) throw error(403, 'Accès refusé pour ce rôle.');
+function cookieHeader(name, value, duration) {
+  return `${name}=${value}; Path=/; Max-Age=${duration}; HttpOnly; SameSite=Strict${secure ? '; Secure' : ''}`;
 }
 
-function userFrom(req) {
-  const session = req.headers.cookie?.split(';').map((part) => part.trim()).find((part) => part.startsWith(`${cookie}=`));
-  return verify(session?.slice(cookie.length + 1), secret);
+function sessionCookies(grant) {
+  return [cookieHeader(cookie, grant.access_token, lifetimeSeconds), cookieHeader(refreshCookie, grant.refresh_token, refreshLifetimeSeconds)];
 }
 
-function sessionCookie(value, duration) {
-  return `${cookie}=${value}; Path=/; Max-Age=${duration}; HttpOnly; SameSite=Strict${secure ? '; Secure' : ''}`;
+const clearedCookies = [cookieHeader(cookie, '', 0), cookieHeader(refreshCookie, '', 0)];
+
+// Plusieurs requêtes de l'interface peuvent arriver ensemble juste après l'expiration du jeton d'accès.
+// Un seul échange est fait par jeton de renouvellement ; les requêtes simultanées partagent son résultat,
+// sinon la deuxième présenterait un jeton déjà remplacé et la session serait révoquée.
+const refreshes = new Map();
+function refreshOnce(refresh, requestId) {
+  const key = createHash('sha256').update(refresh).digest('hex');
+  const now = Date.now();
+  for (const [id, entry] of refreshes) if (now >= entry.until) refreshes.delete(id);
+  if (!refreshes.has(key)) {
+    if (refreshes.size >= 1000) throw error(429, 'Trop de requêtes.');
+    const pending = upstream(auth, '/internal/refresh', requestId, { body: { refresh_token: refresh } })
+      .then(async (result) => (result.ok ? result.json() : null))
+      .catch(() => null);
+    refreshes.set(key, { pending, until: now + 30000 });
+  }
+  return refreshes.get(key).pending;
+}
+
+// Identité de l'appelant : jeton Bearer (clients d'API) ou cookie de session (interface React).
+// Avec le cookie, un jeton d'accès expiré est renouvelé de façon transparente grâce au cookie de renouvellement.
+async function identify(req, res, requestId) {
+  const supplied = bearer(req);
+  if (supplied !== undefined) return { ...inspect(supplied, secret), source: 'bearer' };
+  const identity = inspect(readCookie(req, cookie), secret);
+  if (identity.user || identity.reason === 'invalid') return { ...identity, source: 'cookie' };
+  const refresh = readCookie(req, refreshCookie);
+  if (!refresh) return { ...identity, source: 'cookie' };
+  const grant = await refreshOnce(refresh, requestId);
+  const renewed = grant && inspect(grant.access_token, secret);
+  if (!renewed?.user) {
+    res.setHeader('Set-Cookie', clearedCookies);
+    return { reason: identity.reason === 'expired' ? 'refresh_failed' : identity.reason, source: 'cookie' };
+  }
+  res.setHeader('Set-Cookie', sessionCookies(grant));
+  return { user: renewed.user, source: 'cookie', renewed: true };
+}
+
+async function forward(res, result) {
+  return send(res, result.status, await result.json());
 }
 
 function checkOrigin(req) {
@@ -88,7 +127,7 @@ function limitRequest(buckets, key, max) {
 async function upstream(origin, suffix, requestId, options = {}) {
   const headers = { 'x-request-id': requestId, ...traceHeaders() };
   if ([orders, payments, auth].includes(origin)) headers['x-market-internal'] = token;
-  if (origin === orders && options.user) headers['x-market-actor'] = String(options.user.id);
+  if ([orders, auth].includes(origin) && options.user) headers['x-market-actor'] = String(options.user.id);
   if (options.body !== undefined) headers['Content-Type'] = 'application/json';
   return fetch(new URL(suffix, origin), {
     method: options.body === undefined ? 'GET' : 'POST', headers, redirect: 'error',
@@ -96,14 +135,14 @@ async function upstream(origin, suffix, requestId, options = {}) {
   });
 }
 
-function catalogueAccess(body, user) {
+function catalogueAccess(body, identity) {
   if (typeof body.query !== 'string') throw error(400, 'Requête GraphQL requise.');
   let document;
   try { document = parse(body.query, { maxTokens: 1400 }); }
   catch { throw error(400, 'Requête GraphQL invalide.'); }
   const operations = document.definitions.filter((definition) => definition.kind === Kind.OPERATION_DEFINITION);
   if (operations.length !== 1 || operations[0].operation === 'subscription') throw error(400, 'Une seule opération est attendue.');
-  if (operations[0].operation === 'mutation') authorize(user, catalogueManagers);
+  if (operations[0].operation === 'mutation') authorize(identity, catalogueManagers);
 }
 
 function kafkaHealth() {
@@ -180,6 +219,8 @@ const server = http.createServer({ requestTimeout: 15000, headersTimeout: 10000 
   const trace_id = traceId();
   const started = Date.now();
   let label = 'autres';
+  let identity;
+  let denial;
   res.setHeader('X-Request-Id', requestId);
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('X-Frame-Options', 'DENY');
@@ -195,53 +236,80 @@ const server = http.createServer({ requestTimeout: 15000, headersTimeout: 10000 
     entry.latency_total_ms += duration;
     metrics.set(label, entry);
     console.log(JSON.stringify({ service, request_id: requestId, trace_id, route: label, status: res.statusCode, duration_ms: duration }));
+    if (res.statusCode === 401 || res.statusCode === 403) {
+      console.warn(denialLog(service, { status: res.statusCode, identity, method: req.method, path: new URL(req.url, 'http://market').pathname,
+        route: label, reason: denial || 'upstream', requestId }));
+    }
   });
 
   try {
     const pathname = new URL(req.url, 'http://market').pathname;
     if (req.method === 'POST') checkOrigin(req);
     if (req.method === 'GET' && pathname === '/health') return send(res, 200, { service, status: 'ok' });
-    if (req.method === 'POST' && pathname === '/session/login') {
-      label = 'session.connexion';
+    if (req.method === 'POST' && (pathname === '/session/login' || pathname === '/v1/auth/login')) {
+      label = pathname === '/session/login' ? 'session.connexion' : 'auth.connexion';
       limitRequest(loginLimits, req.socket.remoteAddress, 12);
       const { email, password } = await json(req, 2048);
       const result = await upstream(auth, '/internal/login', requestId, { body: { email, password } });
-      if (!result.ok) return send(res, result.status, await result.json());
-      const { token: session } = await result.json();
-      const user = verify(session, secret);
-      authorize(user, appRoles);
-      return send(res, 200, user, { 'Set-Cookie': sessionCookie(session, lifetimeSeconds) });
+      if (!result.ok) { denial = 'bad_credentials'; return forward(res, result); }
+      const grant = await result.json();
+      identity = inspect(grant.access_token, secret);
+      // Clients d'API (curl, Postman, autre service) : jetons renvoyés dans le corps, à envoyer en « Authorization: Bearer ».
+      if (pathname === '/v1/auth/login') return send(res, 200, grant);
+      // Interface React : jetons posés en cookies HttpOnly ; le compte technique n'ouvre pas l'interface.
+      if (!identity.user?.roles.some((role) => appRoles.includes(role))) {
+        await upstream(auth, '/internal/logout', requestId, { body: { refresh_token: grant.refresh_token } }).catch(() => {});
+        authorize(identity, appRoles);
+      }
+      return send(res, 200, identity.user, { 'Set-Cookie': sessionCookies(grant) });
     }
-    if (req.method === 'POST' && pathname === '/session/logout') {
-      return send(res, 200, { status: 'ok' }, { 'Set-Cookie': sessionCookie('', 0) });
+    if (req.method === 'POST' && pathname === '/v1/auth/refresh') {
+      label = 'auth.renouvellement';
+      limitRequest(refreshLimits, req.socket.remoteAddress, 30);
+      const { refresh_token: refresh } = await json(req, 2048);
+      const result = await upstream(auth, '/internal/refresh', requestId, { body: { refresh_token: refresh } });
+      if (!result.ok) denial = 'refresh_rejected';
+      return forward(res, result);
     }
-    const user = userFrom(req);
+    if (req.method === 'POST' && (pathname === '/session/logout' || pathname === '/v1/auth/logout')) {
+      label = 'session.deconnexion';
+      const refresh = pathname === '/session/logout' ? readCookie(req, refreshCookie) : (await json(req, 2048)).refresh_token;
+      if (refresh) await upstream(auth, '/internal/logout', requestId, { body: { refresh_token: refresh } }).catch(() => {});
+      return send(res, 200, { status: 'ok' }, pathname === '/session/logout' ? { 'Set-Cookie': clearedCookies } : {});
+    }
+    identity = await identify(req, res, requestId);
+    const user = identity.user;
     if (user) limitRequest(actorLimits, user.id, 180);
-    if (req.method === 'GET' && pathname === '/session') {
-      authorize(user, appRoles);
+    if (req.method === 'GET' && (pathname === '/session' || pathname === '/v1/auth/me')) {
+      label = 'session';
+      authorize(identity, pathname === '/session' ? appRoles : [...appRoles, 'service_account']);
       return send(res, 200, user);
     }
     if (req.method === 'GET' && pathname === '/observability-api/status') {
       label = 'observabilite';
-      authorize(user, observers);
+      authorize(identity, observers);
       return send(res, 200, await observe(requestId));
     }
     const route = routes.find((entry) => req.method === entry.method && entry.path.test(pathname));
     if (route) {
       label = route.name;
-      authorize(user, route.roles);
+      authorize(identity, route.roles);
       let body = req.method === 'POST' ? await json(req) : undefined;
       if (route.target === catalogue) {
-        catalogueAccess(body, user);
+        catalogueAccess(body, identity);
         body = { query: body.query, operationName: body.operationName, variables: body.variables };
       }
-      const result = await upstream(route.target, pathname.slice(route.prefix.length), requestId, { body, user });
-      return send(res, result.status, await result.json());
+      const suffix = (route.upstreamPrefix || '') + pathname.slice(route.prefix.length);
+      return forward(res, await upstream(route.target, suffix, requestId, { body, user }));
     }
     if (req.method !== 'GET') throw error(404, 'Route inconnue.');
     label = 'statique';
     await staticFile(res, pathname);
   } catch (issue) {
+    if (issue.status === 401 || issue.status === 403) {
+      denial = issue.reason || 'refused';
+      if (issue.status === 401) res.setHeader('WWW-Authenticate', `Bearer realm="market", error="${issue.reason === 'missing' ? 'invalid_request' : 'invalid_token'}"`);
+    }
     failure(res, service, issue);
   }
 }, { trustParent: false }));
