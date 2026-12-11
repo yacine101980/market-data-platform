@@ -22,3 +22,34 @@ groups:
           severity: warning
         annotations:
           summary: 'Des événements Commandes attendent leur publication Kafka.'
+      - alert: MarketStreamLagging
+        # Des messages Kafka attendent depuis plus d'une minute : Spark n'avance plus (arrêt, panne, surcharge).
+        expr: max by (consumer, topic) (market_kafka_consumer_lag) > 0
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: '{{ $labels.consumer }} a {{ $value }} message(s) de retard sur {{ $labels.topic }}.'
+      - alert: MarketStreamLagCritical
+        # Cible du sujet pour l'exploitation : lag < 1 000 messages.
+        expr: sum by (consumer, topic) (market_kafka_consumer_lag) > 1000
+        for: 30s
+        labels:
+          severity: critical
+        annotations:
+          summary: '{{ $labels.consumer }} dépasse 1 000 messages de retard sur {{ $labels.topic }}.'
+      - alert: MarketStreamProgressUnavailable
+        expr: market_stream_progress_up == 0
+        for: 30s
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Le driver Spark Streaming ne publie plus sa progression.'
+      - alert: MarketBulkheadRejecting
+        # Un compartiment refuse des appels : la dépendance est saturée, les autres restent servies.
+        expr: increase(market_bulkhead_rejected_total[1m]) > 0
+        for: 0s
+        labels:
+          severity: warning
+        annotations:
+          summary: '{{ $labels.service }} refuse des appels vers {{ $labels.dependency }} (compartiment saturé).'
