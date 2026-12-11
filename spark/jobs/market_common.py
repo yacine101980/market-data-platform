@@ -66,6 +66,100 @@ def spark_session(name, delta=False):
     return spark
 
 
+def serve_progress(spark, port=None):
+    """Expose la progression des requêtes de streaming en JSON (réseau Compose uniquement).
+
+    Spark garde ses offsets Kafka dans le checkpoint et ne les publie pas dans un groupe de consommateurs.
+    La passerelle lit ici le dernier offset traité par chaque requête et le compare au dernier offset
+    de chaque partition Kafka pour mesurer le retard de lecture (lag).
+    """
+    import json
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    import ast
+    import time
+
+    port = int(port or os.getenv("SPARK_PROGRESS_PORT") or "9108")
+
+    def offset(value):
+        # PySpark 4 renvoie les offsets sous forme de texte (parfois au format Python) : on les remet en objet.
+        if not isinstance(value, str):
+            return value
+        for parse in (json.loads, ast.literal_eval):
+            try:
+                return parse(value)
+            except (ValueError, SyntaxError):
+                continue
+        return None
+
+    def progress_of(query):
+        raw = query.lastProgress
+        if raw is None:
+            return {}
+        text = getattr(raw, "json", None)
+        return json.loads(text) if isinstance(text, str) else dict(raw)
+
+    def snapshot():
+        queries = []
+        for query in spark.streams.active:
+            progress = progress_of(query)
+            queries.append({
+                "id": str(query.id),
+                "name": query.name,
+                "active": query.isActive,
+                "batch_id": progress.get("batchId"),
+                "timestamp": progress.get("timestamp"),
+                "trigger_ms": (progress.get("durationMs") or {}).get("triggerExecution"),
+                "sink": (progress.get("sink") or {}).get("description"),
+                "sources": [
+                    {
+                        "description": source.get("description"),
+                        "end_offset": offset(source.get("endOffset")),
+                        "latest_offset": offset(source.get("latestOffset")),
+                        "input_rows": source.get("numInputRows"),
+                        "input_rows_per_second": source.get("inputRowsPerSecond"),
+                        "processed_rows_per_second": source.get("processedRowsPerSecond"),
+                    }
+                    for source in progress.get("sources") or []
+                ],
+            })
+        return {"queries": queries}
+
+    # Chaque lecture interroge la JVM : sur un driver chargé, cela peut prendre plusieurs secondes.
+    # Un fil dédié recalcule l'état toutes les 5 s et le serveur HTTP renvoie la dernière copie sans attendre.
+    latest = {"body": b'{"queries": []}', "status": 503}
+
+    def refresh():
+        while True:
+            try:
+                latest["body"], latest["status"] = json.dumps(snapshot(), default=str).encode(), 200
+            except Exception:  # Spark en cours d'arrêt : on garde la dernière copie sans faire tomber le driver.
+                latest["status"] = 503
+            time.sleep(5)
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            if self.path != "/progress":
+                self.send_error(404)
+                return
+            body, status = latest["body"], latest["status"]
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    server = ThreadingHTTPServer(("0.0.0.0", port), Handler)
+    threading.Thread(target=refresh, name="market-progress-refresh", daemon=True).start()
+    threading.Thread(target=server.serve_forever, name="market-progress", daemon=True).start()
+    print(f"MARKET: streaming progress on :{port}/progress", flush=True)
+    return server
+
+
 def kafka_topic(reader, topic):
     return (
         reader.format("kafka")

@@ -1,7 +1,7 @@
 import argparse
 import os
 
-from market_common import kafka_stock, lakehouse_base, raw_stock, spark_session
+from market_common import kafka_stock, lakehouse_base, raw_stock, serve_progress, spark_session
 from market_insights import insight_settings, run_insights
 from market_sales import start_sales
 
@@ -25,6 +25,8 @@ def main():
     sales_topic = os.getenv("SALES_EVENTS_TOPIC") if settings is not None else None
 
     spark = spark_session("Market Stock Streaming", delta=True)
+    if not args.available_now:
+        serve_progress(spark)
     try:
         source = (
             kafka_stock(spark.readStream)

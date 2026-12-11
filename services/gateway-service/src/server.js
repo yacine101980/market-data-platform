@@ -7,6 +7,7 @@ const { readFile } = require('node:fs/promises');
 const path = require('node:path');
 const { parse, Kind } = require('graphql');
 const { error, send, json, failure } = require('../shared/http');
+const { bulkhead, limits } = require('../shared/bulkhead');
 const { inspect, lifetimeSeconds, refreshLifetimeSeconds } = require('../shared/session');
 const {
   cashier, orderReaders, stockManagers, observers, catalogueManagers, appRoles, catalogueReaders, admins,
@@ -129,10 +130,20 @@ async function upstream(origin, suffix, requestId, options = {}) {
   if ([orders, payments, auth].includes(origin)) headers['x-market-internal'] = token;
   if ([orders, auth].includes(origin) && options.user) headers['x-market-actor'] = String(options.user.id);
   if (options.body !== undefined) headers['Content-Type'] = 'application/json';
-  return fetch(new URL(suffix, origin), {
+  return compartment(origin).run(() => fetch(new URL(suffix, origin), {
     method: options.body === undefined ? 'GET' : 'POST', headers, redirect: 'error',
     body: options.body === undefined ? undefined : JSON.stringify(options.body), signal: AbortSignal.timeout(options.timeout || 7000),
-  });
+  }));
+}
+
+// Un compartiment (bulkhead) par service appelé : un Catalogue lent ne prend pas les places de Commandes ou de Stock.
+const compartmentLimits = limits('MARKET_BULKHEAD', { limit: 16, queue: 32, waitMs: 1000 });
+const compartmentNames = new Map([[orders, 'Commandes'], [payments, 'Paiement'], [auth, 'Authentification'], [inventory, 'Stock'],
+  [catalogue, 'Catalogue'], [analytics, 'Analytics'], ['http://minio:9000', 'SILO'], ['http://spark-stream:4040', 'Spark']]);
+const compartments = new Map();
+function compartment(origin) {
+  if (!compartments.has(origin)) compartments.set(origin, bulkhead(compartmentNames.get(origin) || origin, compartmentLimits));
+  return compartments.get(origin);
 }
 
 function catalogueAccess(body, identity) {
@@ -194,7 +205,8 @@ async function observe(requestId) {
     } catch { status = 'unavailable'; }
     return { name, status, duration_ms: Date.now() - started, details };
   }));
-  return { checked_at: new Date().toISOString(), services, traffic: Object.fromEntries(metrics) };
+  return { checked_at: new Date().toISOString(), services, traffic: Object.fromEntries(metrics),
+    bulkheads: [...compartments.values()].map((entry) => entry.stats()) };
 }
 
 const contentTypes = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
@@ -317,7 +329,7 @@ const server = http.createServer({ requestTimeout: 15000, headersTimeout: 10000 
 const metricsServer = http.createServer(async (req, res) => {
   if (req.method !== 'GET' || req.url !== '/metrics') return send(res, 404, { error: 'Route inconnue.' });
   try {
-    const body = await formatMetrics(await observe(randomUUID()));
+    const body = await formatMetrics(observe(randomUUID()));
     res.writeHead(200, { 'Content-Type': 'text/plain; version=0.0.4; charset=utf-8' });
     res.end(body);
   } catch (issue) {

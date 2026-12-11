@@ -5,6 +5,7 @@ const { error, positiveInt } = require('../shared/http');
 const { transaction } = require('../shared/pool');
 const { traceHeaders } = require('../shared/telemetry');
 const { circuit } = require('./circuit');
+const { bulkhead, limits } = require('../shared/bulkhead');
 const { draftId, attachDraft } = require('./drafts');
 
 const inventory = process.env.INVENTORY_URL || 'http://inventory-service:3000';
@@ -13,6 +14,13 @@ const catalogue = process.env.CATALOG_URL || 'http://catalog-service:3000';
 const pendingStages = "('RESERVING','SETTLING','COMPENSATING')";
 const stockCircuit = circuit();
 const paymentCircuit = circuit();
+// Bulkhead : un compartiment d'appels simultanés par dépendance de la Saga.
+const bulkheadLimits = limits('ORDERS_BULKHEAD', { limit: 8, queue: 16, waitMs: 1000 });
+const bulkheads = {
+  [catalogue]: bulkhead('Catalogue', bulkheadLimits),
+  [inventory]: bulkhead('Stock', bulkheadLimits),
+  [payments]: bulkhead('Paiement', bulkheadLimits),
+};
 const reservationTtl = positiveInt(Number(process.env.CHECKOUT_RESERVATION_TTL_SECONDS || 1800),
   'CHECKOUT_RESERVATION_TTL_SECONDS', 86400);
 
@@ -20,9 +28,9 @@ async function post(origin, path, body) {
   const headers = { 'Content-Type': 'application/json', ...traceHeaders() };
   if (origin === inventory) headers['x-market-stock-saga'] = process.env.MARKET_STOCK_SAGA_TOKEN;
   if (origin === payments) headers['x-market-payment'] = process.env.MARKET_PAYMENT_TOKEN;
-  const result = await fetch(new URL(path, origin), {
+  const result = await bulkheads[origin].run(() => fetch(new URL(path, origin), {
     method: 'POST', headers, body: JSON.stringify(body), signal: AbortSignal.timeout(4500), redirect: 'error',
-  });
+  }));
   if (!result.ok) throw error(result.status, 'Le service a refusé la demande.');
   return result.json();
 }
@@ -215,7 +223,8 @@ async function health(pool) {
     (SELECT count(*)::int FROM orders.checkout WHERE last_error IS NOT NULL AND stage IN ${pendingStages}) AS saga_retries,
     (SELECT count(*)::int FROM orders.outbox_events WHERE published_at IS NULL) AS outbox_pending,
     (SELECT EXTRACT(epoch FROM now() - min(created_at))::int FROM orders.outbox_events WHERE published_at IS NULL) AS oldest_pending_seconds`);
-  return { ...rows[0], circuits: { stock: stockCircuit.status(), payment: paymentCircuit.status() } };
+  return { ...rows[0], circuits: { stock: stockCircuit.status(), payment: paymentCircuit.status() },
+    bulkheads: Object.values(bulkheads).map((entry) => entry.stats()) };
 }
 
 async function recentAlerts(pool) {
