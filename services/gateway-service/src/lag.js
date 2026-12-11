@@ -51,4 +51,40 @@ function tracker() {
   };
 }
 
-module.exports = { consumerName, kafkaPositions, tracker };
+// Débit d'écriture par topic : variation du dernier offset Kafka entre deux lectures (au moins minMs d'écart).
+// Entre deux mesures trop rapprochées, on renvoie le dernier débit calculé.
+function throughput(minMs = 1000) {
+  const samples = new Map();
+  return {
+    update(offsets, now = Date.now()) {
+      return offsets.map((entry) => {
+        const key = `${entry.topic}|${entry.partition}`;
+        const last = samples.get(key);
+        if (!last) {
+          samples.set(key, { offset: entry.offset, at: now, rate: null });
+          return { ...entry, messages_per_second: null };
+        }
+        if (now - last.at >= minMs) {
+          const rate = Math.max(0, entry.offset - last.offset) / ((now - last.at) / 1000);
+          samples.set(key, { offset: entry.offset, at: now, rate: Math.round(rate * 100) / 100 });
+        }
+        return { ...entry, messages_per_second: samples.get(key).rate };
+      });
+    },
+  };
+}
+
+// Alertes en cours renvoyées par l'API Prometheus (/api/v1/alerts), triées par gravité.
+const severities = { critical: 0, warning: 1 };
+function activeAlerts(payload) {
+  const alerts = payload?.data?.alerts;
+  if (!Array.isArray(alerts)) return [];
+  return alerts.map((alert) => {
+    const { alertname, severity, ...labels } = alert.labels || {};
+    return { name: alertname || 'Alerte', severity: severity || 'warning', state: alert.state || 'firing',
+      since: alert.activeAt || null, summary: alert.annotations?.summary || '', labels };
+  }).sort((a, b) => (severities[a.severity] ?? 2) - (severities[b.severity] ?? 2)
+    || (a.state === b.state ? 0 : a.state === 'firing' ? -1 : 1) || a.name.localeCompare(b.name));
+}
+
+module.exports = { consumerName, kafkaPositions, tracker, throughput, activeAlerts };

@@ -1,15 +1,17 @@
 'use strict';
 
 const { Kafka, logLevel } = require('kafkajs');
-const { kafkaPositions, tracker } = require('./lag');
+const { kafkaPositions, tracker, throughput, activeAlerts } = require('./lag');
 
 const defaultTopics = ['stock.events', process.env.SALES_EVENTS_TOPIC || 'orders.paid'];
 const progressUrl = process.env.SPARK_PROGRESS_URL || 'http://spark-stream:9108/progress';
+const alertsUrl = `${process.env.PROMETHEUS_URL || 'http://prometheus:9090'}/api/v1/alerts`;
 const kafka = new Kafka({
   clientId: 'market-monitoring', brokers: ['kafka:19092'], connectionTimeout: 1500, requestTimeout: 2500,
   logLevel: logLevel.NOTHING, retry: { retries: 0 },
 });
 const consumers = tracker();
+const rates = throughput();
 
 async function highWatermarks(topics) {
   const admin = kafka.admin();
@@ -41,7 +43,35 @@ async function streamState() {
   if (positions) consumers.update(positions);
   const topics = [...new Set([...defaultTopics, ...consumers.positions().map((row) => row.topic)])];
   const offsets = await highWatermarks(topics);
-  return { up: positions !== null, offsets, lag: consumers.lag(offsets), live: positions || [] };
+  return { up: positions !== null, offsets, topics: rates.update(offsets), lag: consumers.lag(offsets), live: positions || [] };
+}
+
+// Alertes Prometheus en cours ; null si Prometheus ne répond pas (stack lancée sans compose.observability.yml).
+async function prometheusAlerts() {
+  try {
+    const response = await fetch(alertsUrl, { signal: AbortSignal.timeout(2000), redirect: 'error' });
+    if (!response.ok) { await response.body?.cancel(); return null; }
+    return activeAlerts(await response.json());
+  } catch {
+    return null;
+  }
+}
+
+// Données de la page Observabilité : débit Kafka, lecture Spark et alertes.
+async function monitoringState() {
+  const [stream, alerts] = await Promise.all([streamState(), prometheusAlerts()]);
+  const live = new Map(stream.live.map((row) => [row.consumer, row]));
+  return {
+    stream: {
+      progress_up: stream.up,
+      topics: stream.topics,
+      consumers: stream.lag.map((row) => ({ consumer: row.consumer, topic: row.topic, partition: row.partition,
+        offset: row.offset, high: row.high, lag: row.lag,
+        input_rows_per_second: live.get(row.consumer)?.input_rows_per_second ?? null,
+        processed_rows_per_second: live.get(row.consumer)?.processed_rows_per_second ?? null })),
+    },
+    alerts,
+  };
 }
 
 // pending : promesse de l'état des services ; la lecture Kafka/Spark se fait en parallèle.
@@ -104,4 +134,4 @@ async function formatMetrics(pending) {
   return `${lines.join('\n')}\n`;
 }
 
-module.exports = { formatMetrics, streamState };
+module.exports = { formatMetrics, streamState, monitoringState };

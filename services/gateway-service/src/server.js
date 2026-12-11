@@ -14,7 +14,7 @@ const {
   authorize, bearer, readCookie, denialLog,
 } = require('./access');
 const { traced, traceHeaders, traceId } = require('../shared/telemetry');
-const { formatMetrics } = require('./metrics');
+const { formatMetrics, monitoringState } = require('./metrics');
 
 const service = 'market-gateway';
 const token = process.env.MARKET_INTERNAL_TOKEN;
@@ -300,7 +300,8 @@ const server = http.createServer({ requestTimeout: 15000, headersTimeout: 10000 
     if (req.method === 'GET' && pathname === '/observability-api/status') {
       label = 'observabilite';
       authorize(identity, observers);
-      return send(res, 200, await observe(requestId));
+      const [status, monitoring] = await Promise.all([observe(requestId), monitoringState()]);
+      return send(res, 200, { ...status, ...monitoring });
     }
     const route = routes.find((entry) => req.method === entry.method && entry.path.test(pathname));
     if (route) {
