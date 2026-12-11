@@ -2,7 +2,7 @@
 
 La passerelle sert React et ses API sur le même port. Avec un compte administrateur, les cinq écrans sont accessibles depuis le menu. Le parcours de commande enregistre des données dans PostgreSQL, réserve le stock, enregistre la décision dans Paiement et publie `order.paid` par une Outbox. Spark alimente la table Delta des ventes et Analytics la relit pour la Vue d’ensemble.
 
-Le mode de règlement livré est la confirmation manuelle d’un encaissement par un opérateur habilité. La recette utilise des clients et des règlements fictifs. L’interface ne collecte aucune coordonnée bancaire.
+Un opérateur habilité confirme l’encaissement ; le service Paiement refuse tout montant supérieur au plafond de 200 € (`PAYMENT_LIMIT_CENTS`) et la Saga restitue alors le stock. La recette utilise des clients et des règlements fictifs. L’interface ne collecte aucune coordonnée bancaire.
 
 ## Démarrer l’environnement
 
