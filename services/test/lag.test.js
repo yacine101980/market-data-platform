@@ -3,7 +3,7 @@
 // Tests unitaires du calcul du retard de lecture (lag) des consommateurs Spark.
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { consumerName, kafkaPositions, tracker } = require('../gateway-service/src/lag');
+const { consumerName, kafkaPositions, tracker, throughput, activeAlerts } = require('../gateway-service/src/lag');
 
 const progress = (offset, rate = 2) => ({
   queries: [
@@ -51,4 +51,30 @@ test('Spark arrêté : la dernière position connue est gardée et le lag monte 
   assert.equal(consumers.lag([{ topic: 'stock.events', partition: 0, offset: 40 }])[0].lag, 28);
   consumers.update(kafkaPositions(progress(40)));
   assert.equal(consumers.lag([{ topic: 'stock.events', partition: 0, offset: 40 }])[0].lag, 0);
+});
+
+test('le débit Kafka se calcule entre deux lectures espacées', () => {
+  const rates = throughput(1000);
+  const at = (offset) => [{ topic: 'stock.events', partition: 0, offset }];
+  assert.equal(rates.update(at(10), 0)[0].messages_per_second, null);
+  assert.equal(rates.update(at(30), 4000)[0].messages_per_second, 5);
+  // Lecture trop rapprochée : on garde le dernier débit sans recalculer.
+  assert.equal(rates.update(at(31), 4200)[0].messages_per_second, 5);
+  assert.equal(rates.update(at(31), 6000)[0].messages_per_second, 0.5);
+  // Topic recréé (offset en baisse) : jamais de débit négatif.
+  assert.equal(rates.update(at(0), 8000)[0].messages_per_second, 0);
+});
+
+test('les alertes Prometheus sont triées, critiques et déclenchées en premier', () => {
+  const alerts = activeAlerts({ data: { alerts: [
+    { labels: { alertname: 'MarketStreamLagging', severity: 'warning', consumer: 'raw/stock_events' }, state: 'pending',
+      annotations: { summary: 'retard' }, activeAt: '2026-12-11T10:00:00Z' },
+    { labels: { alertname: 'MarketBulkheadRejecting', severity: 'warning' }, state: 'firing', annotations: {} },
+    { labels: { alertname: 'MarketStreamLagCritical', severity: 'critical' }, state: 'firing', annotations: { summary: 'grave' } },
+  ] } });
+  assert.deepEqual(alerts.map((a) => a.name), ['MarketStreamLagCritical', 'MarketBulkheadRejecting', 'MarketStreamLagging']);
+  assert.deepEqual(alerts[2].labels, { consumer: 'raw/stock_events' });
+  assert.equal(alerts[2].summary, 'retard');
+  assert.deepEqual(activeAlerts({}), []);
+  assert.deepEqual(activeAlerts(null), []);
 });
