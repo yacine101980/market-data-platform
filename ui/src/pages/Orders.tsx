@@ -7,7 +7,9 @@ type Warehouse = { id: number; name: string }
 type Product = { product_id: number; name: string; price_cents: number }
 type Item = { product_id: number; quantity: number; unit_price_cents?: number }
 type Order = { id: number; customer_id: number; status: string; stage: string | null; total_cents: number; items: Item[]; last_error: string | null; created_at: string; reservation_expires_at: string | null; closed_reason: string | null }
-type Payment = { status: string; operator_id: number; amount_cents: number }
+type Payment = { status: string; operator_id: number; amount_cents: number; limit_cents?: number }
+// Plafond appliqué par le service Paiement (PAYMENT_LIMIT_CENTS, 200 € par défaut) : sert à prévenir le caissier.
+const paymentLimitCents = 20000
 
 const euros = new Intl.NumberFormat('fr-FR', { style: 'currency', currency: 'EUR' })
 const dates = new Intl.DateTimeFormat('fr-FR', { dateStyle: 'short', timeStyle: 'short' })
@@ -203,8 +205,11 @@ export default function Orders({ canWrite }: { canWrite: boolean }) {
       </li>)}</ul>
       {order.last_error && <p>Le service reprendra le traitement automatiquement.</p>}
       {payment && <p>Règlement enregistré · opérateur nº {payment.operator_id}</p>}
+      {payment?.status === 'REJECTED' && payment.limit_cents !== undefined && payment.amount_cents > payment.limit_cents &&
+        <p>Paiement refusé automatiquement : le montant dépasse le plafond de {euros.format(payment.limit_cents / 100)}. Le stock a été restitué.</p>}
       {canWrite && order.stage === 'AWAITING_PAYMENT' && <div className="catalog-actions">
         {order.reservation_expires_at && <p>Réservation jusqu’au {dates.format(new Date(order.reservation_expires_at))}.</p>}
+        {order.total_cents > paymentLimitCents && <p>Montant supérieur à {euros.format(paymentLimitCents / 100)} : Paiement refusera l’encaissement et le stock sera restitué.</p>}
         <button type="button" disabled={busy} onClick={() => void decide(order.id, 'APPROVED')}>Confirmer l’encaissement</button>
         <button type="button" disabled={busy} className="catalog-danger" onClick={() => void decide(order.id, 'REJECTED')}>Refuser le paiement</button>
       </div>}

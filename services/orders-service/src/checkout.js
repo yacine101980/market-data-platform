@@ -165,11 +165,14 @@ async function settle(db, task) {
   const result = await paymentCircuit.run(() => post(payments, '/internal/settle', {
     order_id, amount_cents: total_cents, decision, operator_id: payment_operator_id,
   }));
-  if (result.status !== decision || result.order_id !== order_id || result.amount_cents !== total_cents) {
+  // Paiement peut refuser une commande confirmée par le caissier (plafond de 200 €) ; l'inverse est incohérent.
+  const refusedByLimit = decision === 'APPROVED' && result.status === 'REJECTED' && result.reason === 'amount_limit';
+  if ((result.status !== decision && !refusedByLimit) || result.order_id !== order_id || result.amount_cents !== total_cents) {
     throw error(503, 'Réponse de paiement incohérente.');
   }
   if (result.status === 'REJECTED') {
-    await db.query("UPDATE orders.checkout SET stage = 'COMPENSATING', last_error = NULL WHERE order_id = $1", [order_id]);
+    // La décision enregistrée devient celle de Paiement : la compensation rend le stock et marque l'échec.
+    await db.query("UPDATE orders.checkout SET stage = 'COMPENSATING', decision = 'REJECTED', last_error = NULL WHERE order_id = $1", [order_id]);
     return;
   }
   const event = {
