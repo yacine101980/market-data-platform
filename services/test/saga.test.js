@@ -121,6 +121,29 @@ test('Saga de commande', { skip }, async (t) => {
     assert.equal(payment.rows[0].status, 'REJECTED');
   });
 
+  await t.test('plafond de 200 € : paiement confirmé mais refusé par Paiement, stock rendu, rejeu identique', async () => {
+    const id = await order([{ product_id: 502, quantity: 5 }]);
+    assert.equal((await view(id)).total_cents, 24950);
+    await saga.choosePayment(db.orders, id, 'APPROVED', operator);
+    await drain();
+    const failed = await view(id);
+    assert.deepEqual([failed.status, failed.stage, failed.closed_reason], ['PAYMENT_FAILED', 'DONE', 'payment_failed']);
+    assert.equal(released(id), 1, 'la réservation doit être restituée');
+    const body = { order_id: id, amount_cents: 24950, decision: 'APPROVED', operator_id: operator };
+    const again = await settle(db.payments, body);
+    assert.deepEqual([again.status, again.reason, again.limit_cents], ['REJECTED', 'amount_limit', 20000]);
+    const rows = await db.payments.query('SELECT status FROM payments.payments WHERE order_id = $1', [id]);
+    assert.deepEqual(rows.rows, [{ status: 'REJECTED' }]);
+  });
+
+  await t.test('exactement 200 € : le paiement est accepté', async () => {
+    const id = await order([{ product_id: 501, quantity: 16 }]);
+    assert.equal((await view(id)).total_cents, 20000);
+    await saga.choosePayment(db.orders, id, 'APPROVED', operator);
+    await drain();
+    assert.equal((await view(id)).status, 'PAID');
+  });
+
   await t.test('stock insuffisant sur une ligne : la ligne déjà réservée est rendue, commande CANCELLED', async () => {
     stock.insufficient.add(507);
     const id = await order([{ product_id: 506, quantity: 1 }, { product_id: 507, quantity: 5 }]);

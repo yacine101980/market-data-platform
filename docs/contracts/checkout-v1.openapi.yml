@@ -165,7 +165,10 @@ paths:
       - $ref: '#/components/parameters/OrderId'
     post:
       summary: Enregistrer la décision de règlement de l’opérateur
-      description: Rôles admin et cashier. Une répétition avec la même décision est idempotente.
+      description: >-
+        Rôles admin et cashier. Une répétition avec la même décision est idempotente.
+        Le service Paiement refuse toujours un montant supérieur au plafond (PAYMENT_LIMIT_CENTS, 200 € par défaut) :
+        une confirmation APPROVED au-dessus du plafond aboutit à PAYMENT_FAILED et le stock réservé est restitué (Saga).
       requestBody:
         required: true
         content:

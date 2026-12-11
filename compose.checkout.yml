@@ -40,6 +40,7 @@ services:
     environment:
       MARKET_INTERNAL_TOKEN: ${MARKET_INTERNAL_TOKEN:?Definir MARKET_INTERNAL_TOKEN dans .env}
       MARKET_PAYMENT_TOKEN: ${MARKET_PAYMENT_TOKEN:?Definir MARKET_PAYMENT_TOKEN dans .env}
+      PAYMENT_LIMIT_CENTS: ${PAYMENT_LIMIT_CENTS:-20000}
   auth-service:
     ports: !reset []
     environment:

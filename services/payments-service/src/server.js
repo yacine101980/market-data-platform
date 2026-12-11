@@ -4,7 +4,7 @@ const http = require('node:http');
 const { poolFor } = require('../shared/pool');
 const { error, send, json, internal, positiveInt, failure, equalSecret } = require('../shared/http');
 const { traced } = require('../shared/telemetry');
-const { settle, columns } = require('./settle');
+const { settle, columns, paymentLimit } = require('./settle');
 
 const service = 'payments-service';
 const pool = poolFor(service);
@@ -35,7 +35,7 @@ const server = http.createServer(traced(service, async (req, res) => {
     const { rows } = await pool.query(`SELECT ${columns} FROM payments.payments WHERE idempotency_key = $1`,
       [`checkout-v1:${positiveInt(Number(orderId), 'order_id')}`]);
     if (!rows.length) throw error(404, 'Paiement en attente.');
-    return send(res, 200, rows[0]);
+    return send(res, 200, { ...rows[0], limit_cents: paymentLimit() });
   } catch (issue) {
     failure(res, service, issue);
   }
