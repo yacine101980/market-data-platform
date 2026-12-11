@@ -1,5 +1,29 @@
 # Market — Phase 1 : bases de donnees & Docker
 
+## Démarrer en une commande
+
+Prérequis : Docker Desktop démarré (au moins 6 Go de mémoire pour Docker avec Spark) et Python 3.
+
+```powershell
+python scripts/market.py
+```
+
+Le script :
+
+1. crée `.env` à partir de `.env.example` et y génère tous les mots de passe et secrets (jamais affichés, `.env` reste hors de Git) ;
+2. démarre les bases, Kafka, MinIO, Spark Streaming, les microservices, la passerelle, Prometheus, Grafana et OpenTelemetry ;
+3. demande l'e-mail et le mot de passe du premier administrateur ;
+4. affiche les adresses : application sur http://127.0.0.1:4180, Grafana sur http://127.0.0.1:4190.
+
+| Commande | Effet |
+|---|---|
+| `python scripts/market.py status` | État des conteneurs |
+| `python scripts/market.py admin --role cashier` | Créer un autre compte (`admin`, `cashier`, `analyst`, `logistics`, `catalog_manager`) |
+| `python scripts/market.py up --without-spark` | Démarrer sans Spark sur une machine avec peu de mémoire |
+| `python scripts/market.py down` | Arrêter sans effacer les données |
+
+Le premier lancement télécharge et construit les images : compter plusieurs minutes. Spark Streaming démarre en dernier ; la page Observabilité indique quand il est actif.
+
 Le [guide de recette intégrée](docs/CHECKOUT.md) démarre les cinq écrans derrière la passerelle et décrit le parcours de commande, du règlement à la Vue d’ensemble.
 
 Le [guide de test Market](docs/TESTS_MARKET.md) contient les commandes de démarrage pour Windows, macOS et Linux et les résultats attendus. Le [journal de suivi](docs/SUIVI_MARKET.md) conserve les preuves de validation.
