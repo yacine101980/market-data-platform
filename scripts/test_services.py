@@ -54,7 +54,8 @@ def main():
     parser.add_argument("--keep", action="store_true", help="Garder la base après les tests")
     args = parser.parse_args()
 
-    node, npm = shutil.which("node"), shutil.which("npm")
+    node = shutil.which("node")
+    npm = shutil.which("npm.cmd" if os.name == "nt" else "npm")
     if not node or not npm:
         sys.exit("node et npm sont requis.")
     if not (SERVICES / "node_modules" / "pg").exists():
@@ -81,7 +82,8 @@ def main():
         if container:
             wait_ready(container)
             print(f"Base de test prête ({container}, port {port}).", flush=True)
-        result = subprocess.run([node, "--test", "--test-concurrency=1", "test/*.test.js"], cwd=SERVICES, env=env)
+        test_files = [str(p) for p in sorted((SERVICES / "test").glob("*.test.js"))]
+        result = subprocess.run([node, "--test", "--test-concurrency=1", *test_files], cwd=SERVICES, env=env)
         return result.returncode
     finally:
         if container and not args.keep:
