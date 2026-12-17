@@ -7,6 +7,7 @@ const { emailAddress, verifyPassword, createAccount, setRoles, roleList } = requ
 const { grant, rotate, logout, revokeWhere, rolesOf } = require('./tokens');
 const { traced } = require('../shared/telemetry');
 
+const { authorizeUser } = require('../shared/user-access');
 const service = 'auth-service';
 const pool = poolFor(service);
 const secret = process.env.MARKET_SESSION_SECRET;
@@ -89,6 +90,9 @@ const server = http.createServer(traced(service, async (req, res) => {
     }
     // Les routes /internal ne sont joignables que par la passerelle (clé technique).
     if (path.startsWith('/internal/') || process.env.MARKET_INTERNAL_TOKEN) internal(req);
+    if (path.startsWith('/internal/admin/')) {
+      authorizeUser(req, ['admin']);
+    }
     if (req.method === 'POST') {
       if (path === '/internal/login') return await login(req, res);
       if (path === '/internal/refresh') { configured(); return send(res, 200, await rotate(pool, (await json(req, 2048)).refresh_token, secret)); }

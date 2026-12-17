@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import App from './App'
+import Shop from './Shop'
 import { marketApi, MarketApiError } from './marketApi'
 import type { MarketSession as AuthorizedSession } from './marketApi'
 
@@ -51,11 +52,30 @@ export default function MarketSession() {
     }
   }
 
+  const adminPage = window.location.pathname === '/admin'
+
+  if (!adminPage) {
+    return <Shop session={session} login={login} logout={logout}
+      pending={pending} error={error} />
+  }
+
+  if (session?.roles.includes('customer')) {
+    return <main className="market-login">
+      <section className="panel">
+        <h1>Accès réservé au personnel</h1>
+        <p>Votre compte client ne permet pas cet accès.</p>
+        <a href="/">Retour à la boutique</a>
+        <button onClick={() => void logout()}>Se déconnecter</button>
+      </section>
+    </main>
+  }
+
   if (session) return <><App session={session} onLogout={() => void logout()} />{error && <p role="alert" className="error">{error}</p>}</>
   return (
     <main className="market-login">
       <section className="panel" aria-labelledby="login-title">
-        <h1 id="login-title">Connexion à Market</h1>
+        <h1 id="login-title">Connexion du personnel</h1>
+        <a href="/">Retour à la boutique</a>
         {session === undefined ? <p role="status">Vérification de la session…</p> : (
           <form onSubmit={login} className="market-form">
             <label>Adresse e-mail<input name="email" type="email" autoComplete="username" required /></label>

@@ -6,6 +6,7 @@ const { error, send, json, internal, positiveInt, failure, equalSecret } = requi
 const { traced } = require('../shared/telemetry');
 const { settle, columns, paymentLimit } = require('./settle');
 
+const { authorizeUser } = require('../shared/user-access');
 const service = 'payments-service';
 const pool = poolFor(service);
 
@@ -23,7 +24,10 @@ const server = http.createServer(traced(service, async (req, res) => {
       await pool.query('SELECT 1');
       return send(res, 200, { service, status: 'ok', database: 'market_db' });
     }
-    if (process.env.MARKET_INTERNAL_TOKEN) internal(req);
+    if (process.env.MARKET_INTERNAL_TOKEN) {
+      internal(req);
+      authorizeUser(req, ['admin', 'cashier']);
+    }
     if (path === '/') return send(res, 200, { service, routes: ['/health', '/summary'] });
     if (path === '/summary') {
       const { rows } = await pool.query('SELECT COUNT(*) AS payments FROM payments.payments');

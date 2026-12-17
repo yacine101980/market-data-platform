@@ -36,6 +36,7 @@ import { ProductAttributesScalar } from './catalog/catalog.attributes.js';
       driver: ApolloDriver,
       typePaths: ['./src/**/*.graphql'],
       resolvers: { ProductAttributes: ProductAttributesScalar },
+      context: ({ req }: { req: import('express').Request }) => ({ req }),
       graphiql: true,
       introspection: true,
     }),
