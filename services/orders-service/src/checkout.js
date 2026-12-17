@@ -26,6 +26,9 @@ const reservationTtl = positiveInt(Number(process.env.CHECKOUT_RESERVATION_TTL_S
 
 async function post(origin, path, body) {
   const headers = { 'Content-Type': 'application/json', ...traceHeaders() };
+  if (origin === catalogue && process.env.MARKET_INTERNAL_TOKEN) {
+    headers['x-market-internal'] = process.env.MARKET_INTERNAL_TOKEN;
+  }
   if (origin === inventory) headers['x-market-stock-saga'] = process.env.MARKET_STOCK_SAGA_TOKEN;
   if (origin === payments) headers['x-market-payment'] = process.env.MARKET_PAYMENT_TOKEN;
   const result = await bulkheads[origin].run(() => fetch(new URL(path, origin), {
@@ -210,13 +213,15 @@ async function advanceCheckout(pool) {
   }
 }
 
-async function ordersView(pool, id = null) {
+async function ordersView(pool, id = null, customerId = null) {
   const result = await pool.query(`SELECT o.id, o.customer_id, o.status, o.total_cents, o.created_at,
     c.stage, c.decision, c.last_error, c.reservation_expires_at, c.closed_reason, c.request->'warehouse_id' AS warehouse_id,
     COALESCE((SELECT jsonb_agg(jsonb_build_object('product_id', i.product_id, 'quantity', i.quantity,
       'unit_price_cents', i.unit_price_cents) ORDER BY i.product_id) FROM orders.order_items i WHERE i.order_id = o.id), '[]') AS items
     FROM orders.orders o LEFT JOIN orders.checkout c ON c.order_id = o.id
-    WHERE ($1::integer IS NULL OR o.id = $1) ORDER BY o.id DESC LIMIT 50`, [id]);
+    WHERE ($1::integer IS NULL OR o.id = $1)
+      AND ($2::integer IS NULL OR o.customer_id = $2)
+    ORDER BY o.id DESC LIMIT 50`, [id, customerId]);
   if (id !== null && !result.rowCount) throw error(404, 'Commande inconnue.');
   return id === null ? result.rows : result.rows[0];
 }

@@ -1,4 +1,8 @@
 import json
+import base64
+import hashlib
+import hmac
+import time
 import os
 import re
 import sys
@@ -77,6 +81,63 @@ class StockSummary:
         return self.result
 
 
+def authorize(headers):
+    secret = os.getenv("MARKET_SESSION_SECRET")
+    if not secret:
+        return 200
+
+    internal = os.getenv("MARKET_INTERNAL_TOKEN", "")
+    supplied = headers.get("x-market-internal", "")
+    if internal and headers.get("x-market-monitor") == "1":
+        if hmac.compare_digest(supplied.encode(), internal.encode()):
+            return 200
+
+    try:
+        value = headers.get("Authorization", "")
+        if not value.startswith("Bearer "):
+            return 401
+
+        head, payload, signature = value[7:].split(".")
+        expected = base64.urlsafe_b64encode(
+            hmac.new(secret.encode(), f"{head}.{payload}".encode(),
+                     hashlib.sha256).digest()
+        ).decode().rstrip("=")
+
+        if not hmac.compare_digest(signature, expected):
+            return 401
+
+        def decode(part):
+            return json.loads(base64.urlsafe_b64decode(
+                part + "=" * (-len(part) % 4)))
+
+        header = decode(head)
+        claims = decode(payload)
+        now = int(time.time())
+        ttl = int(os.getenv("MARKET_ACCESS_TTL_SECONDS", "900"))
+
+        if header.get("alg") != "HS256" or header.get("typ") != "JWT":
+            return 401
+        if claims.get("iss") != "market-auth" or claims.get("aud") != "market-gateway":
+            return 401
+        if not re.fullmatch(r"[1-9][0-9]{0,9}", claims.get("sub", "")):
+            return 401
+        if type(claims.get("iat")) is not int or type(claims.get("exp")) is not int:
+            return 401
+        if claims["exp"] <= now or claims["iat"] > now + 5:
+            return 401
+        if not 0 < claims["exp"] - claims["iat"] <= ttl:
+            return 401
+
+        roles = claims.get("roles")
+        if not isinstance(roles, list) or not all(isinstance(r, str) for r in roles):
+            return 401
+
+        allowed = {"admin", "cashier", "analyst", "logistics", "catalog_manager"}
+        return 200 if allowed.intersection(roles) else 403
+    except Exception:
+        return 401
+
+
 class Handler(BaseHTTPRequestHandler):
     def respond(self, status, data):
         body = json.dumps(data).encode("utf-8")
@@ -88,6 +149,10 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_GET(self):
+        status = authorize(self.headers)
+        if status != 200:
+            self.respond(status, {"error": "Acces refuse."})
+            return
         path = urlsplit(self.path).path
         if path == "/v1/dashboard/sales" and self.server.sales is None:
             self.respond(200, {"status": "disabled"})

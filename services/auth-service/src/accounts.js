@@ -27,12 +27,15 @@ async function verifyPassword(password, hash) {
   return !!parts && equalSecret(result.toString('hex'), parts[2]);
 }
 
-const knownRoles = ['admin', 'catalog_manager', 'analyst', 'logistics', 'service_account', 'cashier'];
+const knownRoles = ['admin', 'catalog_manager', 'analyst', 'logistics', 'service_account', 'cashier', 'customer'];
 
 function roleList(value) {
   const roles = [...new Set(Array.isArray(value) ? value : [value])];
   if (!roles.length || roles.length > knownRoles.length || roles.some((role) => !knownRoles.includes(role))) {
     throw Object.assign(new Error(`Rôles attendus parmi : ${knownRoles.join(', ')}.`), { status: 400 });
+  }
+  if (roles.includes('customer') && roles.length !== 1) {
+    throw Object.assign(new Error('Le role customer doit etre exclusif.'), { status: 400 });
   }
   return roles;
 }

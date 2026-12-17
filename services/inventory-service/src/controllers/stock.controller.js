@@ -3,6 +3,7 @@
 const { timingSafeEqual } = require('node:crypto');
 const stockService = require('../services/stock.service');
 
+const { authorizeUser } = require('../security/user-access');
 const serviceName = 'inventory-service';
 const sagaToken = process.env.MARKET_STOCK_SAGA_TOKEN;
 
@@ -87,6 +88,21 @@ async function handleRequest(req, res) {
       req.url,
       'http://localhost'
     ).pathname;
+
+    if (process.env.MARKET_SESSION_SECRET && path !== '/health') {
+      const technical = req.method === 'POST' &&
+        ['/v1/stock/reserve', '/v1/stock/release'].includes(path);
+
+      if (!technical) {
+        try {
+          authorizeUser(req, path === '/v1/stock/adjust'
+            ? ['admin', 'logistics', 'catalog_manager']
+            : ['admin', 'cashier', 'analyst', 'logistics', 'catalog_manager']);
+        } catch (issue) {
+          return respond(res, issue.status || 403, { error: issue.message });
+        }
+      }
+    }
 
     // Accueil : afficher les routes
     if (req.method === 'GET' && path === '/') {
