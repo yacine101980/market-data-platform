@@ -25,7 +25,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 ENV = ROOT / ".env"
 EXAMPLE = ROOT / ".env.example"
-PROJECT = "market"
+PROJECT = "market-checkout"
 FILES = [
     "docker-compose.yml", "compose.microservices.yml", "compose.streaming.yml", "compose.outbox.yml",
     "compose.lakehouse.yml", "compose.spark.yml", "compose.analytics.yml", "compose.checkout.yml",
