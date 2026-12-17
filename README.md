@@ -1,11 +1,32 @@
 # Market — Phase 1 : bases de donnees & Docker
 
+## Demarrage de la plateforme Market
+
+Prerequis : Docker Desktop et Python 3.
+
+```powershell
+py -3 scripts/market.py
+```
+
+Projet Docker : `market-checkout`.
+
+Application : http://127.0.0.1:4180
+
+Grafana : http://127.0.0.1:4190
+
+Les redemarrages conservent les volumes existants.
+
+
 ## Démarrer en une commande
 
 Prérequis : Docker Desktop démarré (au moins 6 Go de mémoire pour Docker avec Spark) et Python 3.
 
 ```powershell
 python scripts/market.py
+
+Sous Windows, le démarrage peut également être effectué avec la commande `py -3 scripts/market.py`.
+
+Le script utilise le projet Docker `market-checkout`. Les redémarrages conservent les volumes existants, les produits, les commandes et les comptes utilisateurs.
 ```
 
 Le script :
