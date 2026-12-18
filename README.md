@@ -1,4 +1,8 @@
-# Market — Phase 1 : bases de donnees & Docker
+# Market Data Platform
+
+Plateforme de données de l'entreprise fictive Market : boutique en ligne et back-office, microservices derrière une passerelle sécurisée, traitement temps réel des événements Kafka par Spark vers un Lakehouse Delta sur MinIO, et supervision Prometheus / Grafana.
+
+> Environnement **local de développement**, non sécurisé pour une exposition à Internet. Ne jamais publier le fichier `.env`.
 
 ## Démarrer en une commande
 
@@ -17,7 +21,7 @@ Le script :
 1. crée `.env` à partir de `.env.example` et y génère tous les mots de passe et secrets (jamais affichés, `.env` reste hors de Git) ;
 2. démarre les bases, Kafka, MinIO, Spark Streaming, les microservices, la passerelle, Prometheus, Grafana et OpenTelemetry ;
 3. demande l'e-mail et le mot de passe du premier administrateur ;
-4. affiche les adresses : application sur http://127.0.0.1:4180, Grafana sur http://127.0.0.1:4190.
+4. affiche les adresses : application sur http://127.0.0.1:4180, Grafana sur http://127.0.0.1:4190 (utilisateur `admin`, mot de passe `MARKET_GRAFANA_PASSWORD` du `.env`).
 
 | Commande | Effet |
 |---|---|
@@ -28,180 +32,110 @@ Le script :
 
 Le premier lancement télécharge et construit les images : compter plusieurs minutes. Spark Streaming démarre en dernier ; la page Observabilité indique quand il est actif.
 
-Le [guide de recette intégrée](docs/CHECKOUT.md) démarre les cinq écrans derrière la passerelle et décrit le parcours de commande, du règlement à la Vue d’ensemble.
+⚠️ `docker compose -p market-checkout down -v` **supprime les volumes et toutes les données**. Les scripts d'initialisation de `database/` ne sont joués qu'à la création des volumes.
 
-Le [guide de test Market](docs/TESTS_MARKET.md) contient les commandes de démarrage pour Windows, macOS et Linux et les résultats attendus. Le [journal de suivi](docs/SUIVI_MARKET.md) conserve les preuves de validation.
+## Architecture
 
-Starter pack d'etude conforme au sujet « Projet final Market » : trois schemas SQL independants par service (`orders`, `inventory`, `payments`), schema `auth` bonus, collection catalogue MongoDB. Le service Commandes orchestre par API les autres domaines, sans jointures SQL entre services.
+Seules la passerelle (4180) et Grafana (4190) sont publiées sur la machine, et uniquement sur `127.0.0.1`. Tous les autres conteneurs communiquent sur le réseau Docker interne.
 
-> Environnement **local de developpement**, non securise pour une exposition a Internet. Ne jamais publier les mots de passe du fichier `.env`.
+| Couche | Composants | Dossier |
+|---|---|---|
+| Interface | React : boutique sur `/`, back-office sur `/admin` | `ui/` |
+| Passerelle | Authentification JWT, contrôle des rôles, quotas, bulkhead, `/metrics` | `services/gateway-service/` |
+| Microservices | Commandes (Saga, Outbox), Stock, Paiement, Auth, Analytics | `services/` |
+| Catalogue | NestJS + GraphQL sur MongoDB | `catalog-service/` |
+| Stockage opérationnel | PostgreSQL 17 (un schéma et un rôle par service : `orders`, `inventory`, `payments`, `auth`), MongoDB 8 | `database/` |
+| Événements | Kafka : `stock.events`, `orders.paid` ; workers Outbox | `compose.streaming.yml`, `compose.outbox.yml` |
+| Temps réel | Spark Structured Streaming, micro-lots de 5 s, checkpoint | `spark/jobs/` |
+| Lakehouse | Delta Lake sur MinIO : Raw, Bronze, Silver, Gold, Sales, quarantaine | `compose.lakehouse.yml` |
+| Supervision | Prometheus (7 alertes), Grafana (10 panneaux), OpenTelemetry | `observability/` |
 
-## Etape 1 — Prerequis (Windows)
+Parcours d'une commande : le client commande via la passerelle ; Commandes réserve le stock, puis un caissier règle (refus au-delà de 200 €, compensation par la Saga) ; la commande payée est publiée dans Kafka par l'Outbox ; Spark l'écrit dans le Lakehouse ; Analytics alimente la Vue d'ensemble et l'alerte de stock bas.
 
-Installer Docker Desktop et demarrer le moteur (WSL2 sous Windows). Installer VS Code. Dans PowerShell :
+Le modèle de données PostgreSQL est décrit dans `docs/data-model/market-postgres.mmd` (aperçu sur https://mermaid.live) et `docs/data-model/README.md`. Les liens entre schémas de services différents sont **logiques** : il n'y a pas de clé étrangère SQL entre services.
 
-```powershell
-docker --version
-docker compose version
-```
+## Vérifier les bases de données
 
-Node.js sera utile a la phase 2 (NestJS), **mais n'est pas necessaire** pour demarrer les bases Docker de la phase 1.
+Les bases ne sont pas exposées sur la machine. On les interroge dans leur conteneur, la plateforme étant démarrée.
 
-## Etape 2 — Dossiers / mot de passe
-
-1. Dezipper l'archive afin d'obtenir le dossier `market-phase1`.
-2. Ouvrir ce dossier dans VS Code (`File > Open Folder`).
-3. Dans le terminal PowerShell a la racine du dossier :
-
-```powershell
-Copy-Item .env.example .env
-```
-
-4. Ouvrir `.env`, **remplacer tous les mots de passe** (garder des caracteres alphanumeriques pour le premier test : les URL MongoDB ne gerent pas directement certains caracteres sans encodage). Ne pas ajouter `.env` dans Git. Ne pas changer les noms de variables.
-
-## Etape 3 — Comprendre le diagramme
-
-- Diagramme PNG : `docs/data-model/market-diagram.png`.
-- Diagramme editable Mermaid : `docs/data-model/market-postgres.mmd` (utiliser https://mermaid.live, ou l'apercu Mermaid dans VS Code).
-- Exemple de document Mongo : `docs/data-model/mongo-product-example.json`.
-- Explications des liens : `docs/data-model/README.md`.
-
-Les liens pointilles entre schemas/services sont des **liens logiques**, pas des cles etrangeres SQL.
-
-## Etape 4 — Verifier puis demarrer
-
-A la racine de `market-phase1` :
+**PostgreSQL** :
 
 ```powershell
-docker compose config --quiet
-docker compose up -d
-docker compose ps
+docker exec -it market-checkout-postgres-1 psql -U postgres -d market_db
 ```
-
-Le premier lancement telecharge les images. Les conteneurs doivent devenir `running` / `healthy` : `postgres`, `mongo`, `pgadmin`, `mongo-express`.
-
-Les fichiers d'initialisation sont joues automatiquement **une seule fois**, lors de la creation des volumes Docker :
-
-- `database/postgres/init/01-init-roles.sh` -> appels psql pour roles et schemas (`01-init-roles.psql` non execute automatiquement)
-- `database/postgres/init/02-tables.sql` -> tables, contraintes, index
-- `database/postgres/init/03-seed.sql` -> clients, entrepots, stocks et roles de demonstration
-- `database/mongodb/init/01-catalog.js` -> utilisateur `catalog_svc`, collection `catalog`, indexes, produits fictifs
-
-## Etape 5 — Ouvrir pgAdmin
-
-1. Navigateur : `http://localhost:5050`.
-2. Connexion avec **PGADMIN_EMAIL** et **PGADMIN_PASSWORD** du fichier `.env`.
-3. `Servers` > clic droit > `Register` > `Server...`.
-4. Onglet `General` : `Market-PostgreSQL`.
-5. Onglet `Connection` :
-
-| Champ | Valeur |
-|---|---|
-| Host name / address | `postgres` |
-| Port | `5432` |
-| Maintenance database | `market_db` |
-| Username | `postgres` |
-| Password | valeur `POSTGRES_PASSWORD` dans `.env` |
-
-6. Arborescence : Servers > Market-PostgreSQL > Databases > market_db > Schemas.
-7. Verifier `orders`, `inventory`, `payments` et `auth`.
-
-**Important :** depuis pgAdmin *conteneurise*, le hostname est `postgres` et le port `5432`. Depuis pgAdmin installe sur votre Windows, utiliser `localhost` et `5433`.
-
-## Etape 6 — Verifier les tables, contraintes et index SQL
-
-Dans `pgAdmin > Query Tool`, executer :
 
 ```sql
-SELECT schema_name FROM information_schema.schemata
-WHERE schema_name IN ('orders', 'inventory', 'payments', 'auth')
-ORDER BY schema_name;
-
+-- Schémas et tables
 SELECT table_schema, table_name FROM information_schema.tables
-WHERE table_schema IN ('orders','inventory','payments','auth')
+WHERE table_schema IN ('orders', 'inventory', 'payments', 'auth')
 ORDER BY table_schema, table_name;
 
-SELECT * FROM orders.customers;
-SELECT * FROM inventory.warehouses;
-SELECT * FROM inventory.stock;
-SELECT * FROM auth.roles;
-```
+-- Une quantité négative doit être refusée : CHECK (quantity >= 0)
+INSERT INTO inventory.stock(product_id, warehouse_id, quantity) VALUES (999, 1, -5);
 
-**Verification d'une contrainte** : dans une nouvelle requete, tenter :
-
-```sql
-INSERT INTO inventory.stock(product_id, warehouse_id, quantity)
-VALUES (999, 1, -5);
-```
-
-La requete doit echouer : `CHECK (quantity >= 0)`. Ce refus est normal.
-
-**Verification de l'isolation SQL** :
-
-```sql
+-- Isolation : le rôle de Commandes ne doit pas lire les paiements
 SET ROLE orders_svc;
 SELECT * FROM payments.payments;
+RESET ROLE;
 ```
 
-La lecture doit etre REFUSEE. Lancer `RESET ROLE;` dans le Query Tool apres le test (ou ouvrir un nouvel onglet de requete). Dans un microservice Node.js, chaque service se connectera directement avec son propre utilisateur, jamais avec `postgres`.
-
-## Etape 7 — Ouvrir MongoDB
-
-Option A — interface Web : `http://localhost:8081`, se connecter avec `MONGO_UI_USER` / `MONGO_UI_PASSWORD`, ouvrir `market_catalog` > `catalog`.
-
-Option B — MongoDB Compass sur Windows : chaine (en remplacant les identifiants par ceux de `.env`) :
-
-```text
-mongodb://marketroot:VOTRE_MOT_DE_PASSE@localhost:27017/?authSource=admin
-```
-
-Pour votre futur service Node.js, utiliser l'utilisateur applicatif `catalog_svc` et l'URI interne `mongodb://catalog_svc:<mot-de-passe>@mongo:27017/market_catalog?authSource=market_catalog` (encodage URL si caracteres speciaux).
-
-Verifier 3 produits : `101` casque, `102` chaussures, `103` sac en perles.
-
-Dans `mongosh` / Compass, tester :
-
-```javascript
-use market_catalog
-db.catalog.find({ status: 'active' })
-db.catalog.getIndexes()
-db.catalog.find({ $text: { $search: 'casque' } })
-```
-
-## Etape 8 — Test de bout en bout de cette phase
-
-- [ ] PostgreSQL demarre et schemas visibles.
-- [ ] Chaque schema a un proprietaire/role SQL distinct.
-- [ ] Une quantite negative est refusee par PostgreSQL.
-- [ ] `orders_svc` ne lit pas `payments.payments`.
-- [ ] MongoDB contient la collection, 3 produits et les index.
-- [ ] pgAdmin et Mongo Express sont accessibles en local.
-- [ ] Les scripts, diagrammes et ADR sont dans Git ; `.env` ne l'est pas.
-
-## Etape 9 — Commandes pratiques
+**MongoDB** (le mot de passe demandé est `MONGO_ROOT_PASSWORD` du `.env`) :
 
 ```powershell
-# Voir l'etat
-docker compose ps
-# Logs d'un service
-docker compose logs postgres --tail=100
-docker compose logs mongo --tail=100
-# Arreter sans effacer les bases
-docker compose down
-# Redemarrer
-docker compose up -d
+docker exec -it market-checkout-mongo-1 mongosh -u marketroot -p --authenticationDatabase admin market_catalog
 ```
 
-⚠️ **`docker compose down -v` SUPPRIME les volumes et les donnees.** Ne l'utiliser que si vous voulez intentionnellement reinitialiser les bases et rejouer tous les scripts.
+```javascript
+db.catalog.find({ status: 'active' })
+db.catalog.getIndexes()
+```
 
-Les scripts dans `/docker-entrypoint-initdb.d/` ne se rejouent pas sur des volumes deja initialises. Pour des changements futurs, utiliser des migrations de base de donnees (ex. Prisma pour Node.js) ou des scripts SQL executes explicitement.
+**Interfaces graphiques (optionnel)** : pgAdmin et Mongo Express ne sont pas lancés par défaut. Pour les démarrer :
 
-## Pour preparer le 18/20
+```powershell
+docker compose --env-file .env -p market-checkout -f docker-compose.yml -f compose.microservices.yml -f compose.streaming.yml -f compose.outbox.yml -f compose.lakehouse.yml -f compose.spark.yml -f compose.analytics.yml -f compose.checkout.yml -f compose.observability.yml --profile streaming --profile dev-admin up -d pgadmin mongo-express
+```
 
-Volet SQL/NoSQL : les mesures d'indexation et de partitionnement sont dans [docs/data-model/MESURES.md](docs/data-model/MESURES.md) (`python scripts/db_benchmark.py --env-file .env`), la sauvegarde et sa restauration testee dans [docs/data-model/SAUVEGARDE.md](docs/data-model/SAUVEGARDE.md) (`python scripts/db_backup_restore.py --env-file .env`), et les choix dans les ADR [001](docs/adr/ADR-001-postgresql.md) et [002](docs/adr/ADR-002-mongodb.md).
+- pgAdmin : http://localhost:5050, identifiants `PGADMIN_EMAIL` / `PGADMIN_PASSWORD` du `.env`. Enregistrer un serveur avec l'hôte `postgres`, le port `5432`, la base `market_db` et l'utilisateur `postgres` (mot de passe `POSTGRES_PASSWORD`).
+- Mongo Express : http://localhost:8081, identifiants `MONGO_UI_USER` / `MONGO_UI_PASSWORD`.
 
-Authentification et roles : JWT 15 min, renouvellement, matrice des droits et journal des refus dans [docs/SECURITE.md](docs/SECURITE.md), contrat [auth-v1](docs/contracts/auth-v1.openapi.yml). Recette : `python scripts/smoke_auth.py --credentials <admin.json>`.
+## Tests et intégration continue
 
-Tests des services Commandes, Paiement, Saga, Auth et Gateway (lances aussi par la CI) : `python scripts/test_services.py`. Le script demarre une base PostgreSQL jetable avec les scripts d'initialisation, execute les tests unitaires et d'integration (`services/test/`), puis la supprime. Sans Docker : `python scripts/test_services.py --unit-only`.
+| Commande | Contenu |
+|---|---|
+| `python scripts/test_services.py` | Tests unitaires et d'intégration de Commandes, Paiement, Saga, Auth et Gateway sur une base PostgreSQL jetable (`services/test/`) |
+| `python scripts/test_services.py --unit-only` | Les mêmes tests sans Docker |
+| `python scripts/smoke_auth.py --credentials <admin.json>` | Recette de l'authentification sur la plateforme démarrée |
+| `python scripts/db_benchmark.py --env-file .env` | Mesures d'indexation et de partitionnement |
+| `python scripts/db_backup_restore.py --env-file .env` | Sauvegarde puis restauration vérifiée |
 
-Documents fournis : `Projet_final_Market (2).docx`, `Market.pptx`, `Market_decoupage_microservices.pptx`.
+La CI GitHub Actions (`.github/workflows/verification.yml`) compile l'interface React, teste les outils Lakehouse, les services, le Catalogue et Analytics, et valide les configurations Compose à chaque push.
+
+## Documentation
+
+| Sujet | Document |
+|---|---|
+| Recette intégrée et parcours de commande | [docs/CHECKOUT.md](docs/CHECKOUT.md) |
+| Commandes de test (Windows, macOS, Linux) et résultats attendus | [docs/TESTS_MARKET.md](docs/TESTS_MARKET.md) |
+| Journal de suivi et preuves de validation | [docs/SUIVI_MARKET.md](docs/SUIVI_MARKET.md) |
+| Clôture de la démonstration du lot A | [docs/CLOTURE_A.md](docs/CLOTURE_A.md) |
+| Sécurité : JWT, rôles, matrice des droits, journal des refus | [docs/SECURITE.md](docs/SECURITE.md) |
+| Lakehouse : zones, quarantaine, dictionnaire | [docs/data-model/LAKEHOUSE.md](docs/data-model/LAKEHOUSE.md) |
+| Mesures SQL : index et partitionnement | [docs/data-model/MESURES.md](docs/data-model/MESURES.md) |
+| Sauvegarde et restauration | [docs/data-model/SAUVEGARDE.md](docs/data-model/SAUVEGARDE.md) |
+| Contrats d'API : auth, checkout, stock (OpenAPI), événement `order.paid` (JSON Schema) | [docs/contracts/](docs/contracts/) |
+| Schéma GraphQL du Catalogue | [catalog-service/src/catalog/catalog.graphql](catalog-service/src/catalog/catalog.graphql) |
+
+Décisions d'architecture (ADR) :
+
+| ADR | Décision |
+|---|---|
+| [001](docs/adr/ADR-001-postgresql.md) | PostgreSQL pour Commandes, Stock, Paiement et Auth |
+| [002](docs/adr/ADR-002-mongodb.md) | MongoDB pour le Catalogue |
+| [003](docs/adr/ADR-003-lakehouse-delta.md) | Delta Lake sur MinIO pour le flux Stock |
+| [004](docs/adr/ADR-004-checkout-et-passerelle.md) | Commandes, Saga et passerelle |
+| [005](docs/adr/ADR-005-passerelle-et-resilience.md) | Passerelle Node et résilience des appels |
+| [006](docs/adr/ADR-006-traitement-temps-reel.md) | Spark Structured Streaming sur Kafka pour le temps réel |
+| [007](docs/adr/ADR-007-securite-et-isolation-clients.md) | Sécurité et isolation des clients |
+| [008](docs/adr/ADR-008-batch-qualite-gouvernance.md) | Batch, qualité et gouvernance des données |
+| [009](docs/adr/ADR-009-optimisation-performances.md) | Optimisation et performances |
